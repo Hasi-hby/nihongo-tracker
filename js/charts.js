@@ -2,7 +2,7 @@
 
 import {
   addDays, eachDay, esc, fmtDate, fmtH, fmtMin, fmtMinShort, MONTHS_SHORT, startOfWeek, WD_SHORT, weekday,
-} from './util.js?v=2.8.1';
+} from './util.js?v=2.9.0';
 
 const nf = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 });
 
@@ -180,29 +180,6 @@ export function historyBars(agg, acts, { width = 700, height = 270, until = null
   }
   out.push(`<text class="ax" x="4" y="${T + 2}" transform="rotate(-90 4 ${T + 2})" text-anchor="end">Stunden</text>`);
   return `<svg class="bars" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img">${out.join('')}</svg>`;
-}
-
-const WD_ROWS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-const WD_LONG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-
-/** Minutes per weekday (rows, Monday first) and clock hour as cells in the heatmap's colours. */
-export function hourGrid(g, { width = 420 } = {}) {
-  const left = 24, top = 2, step = Math.max(10, Math.min(32, (width - left) / 24)), cell = step - Math.max(2, step * 0.18);
-  const w = left + 24 * step, height = top + 7 * step + 16;
-  const max = Math.max(1, ...g.grid.flat());
-  const parts = [];
-  g.grid.forEach((row, wd) => {
-    parts.push(`<text class="ax" x="0" y="${(top + wd * step + cell / 2 + 3.5).toFixed(1)}">${WD_ROWS[wd]}</text>`);
-    row.forEach((min, hr) => {
-      const style = min > 0 ? ` style="fill-opacity:${(0.14 + 0.86 * (min / max)).toFixed(2)}"` : '';
-      parts.push(`<rect class="hg${min > 0 ? '' : ' hg-empty'}" x="${(left + hr * step).toFixed(1)}" y="${(top + wd * step).toFixed(1)}" width="${cell.toFixed(1)}"
-        height="${cell.toFixed(1)}" rx="2.5"${style}><title>${WD_LONG[wd]}, ${hr}–${hr + 1} Uhr · ${min > 0 ? fmtMin(Math.round(min)) : 'nichts'}</title></rect>`);
-    });
-  });
-  for (let hr = 0; hr < 24; hr += 3) {
-    parts.push(`<text class="ax" x="${(left + hr * step + cell / 2).toFixed(1)}" y="${height - 3}" text-anchor="middle">${hr}</text>`);
-  }
-  return `<svg class="hgrid" viewBox="0 0 ${w.toFixed(0)} ${height}" width="${w.toFixed(0)}" height="${height}" role="img" aria-label="Lernzeit nach Wochentag und Uhrzeit">${parts.join('')}</svg>`;
 }
 
 /** Every bucket as one column of 100 %, split by activity, so a shift in the mix shows over time. */

@@ -1,7 +1,7 @@
 import {
   addDays, addMonths, diffDays, eachDay, endOfMonth, fmtDate, MONTHS, MONTHS_SHORT, startOfMonth,
   startOfWeek, WD_SHORT, weekday,
-} from './util.js?v=2.8.1';
+} from './util.js?v=2.9.0';
 
 /** date -> { total, count, by: { activity: minutes } } for live (non-deleted) logs */
 export function dayMap(logs) {
@@ -119,7 +119,7 @@ export function chorusInfo(dm, today, { activity = 'phonetic training', min = 5,
 
 export const PERIODS = [
   { id: 'week', label: 'Woche' }, { id: 'month', label: 'Monat' },
-  { id: 'year', label: 'Jahr' }, { id: 'all', label: 'All-time' },
+  { id: 'year', label: 'Jahr' }, { id: 'all', label: 'Alle' },
 ];
 
 /** Buckets for the history chart. anchor = any day inside the period. */

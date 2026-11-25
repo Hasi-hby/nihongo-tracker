@@ -6,7 +6,7 @@
 // everything stays network first, so edits show up without a version bump.
 // GitHub API calls are never touched.
 
-const VERSION = '2.8.1';
+const VERSION = '2.9.0';
 const CACHE = `tsuzuku-${VERSION}`;
 const V = `?v=${VERSION}`;
 const DEV = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);

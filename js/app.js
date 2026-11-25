@@ -1,20 +1,20 @@
-import { allLogs, getKV, openStore, persistent, putLogs, setKV } from './store.js?v=2.8.1';
-import { canonLog, defaultMeta, mergeLists, mergeMeta, renameActivity } from './merge.js?v=2.8.1';
-import { Sync } from './sync.js?v=2.8.1';
-import { parseInbox } from './inbox.js?v=2.8.1';
-import * as St from './stats.js?v=2.8.1';
-import * as Ch from './charts.js?v=2.8.1';
-import { buildExport } from './export.js?v=2.8.1';
-import { zip } from './zip.js?v=2.8.1';
-import { ankiTimePC, markSeenPC, PC, PC_ACTIONS, PC_REPORT, pcAvailable, refreshPC, runPC } from './pc.js?v=2.8.1';
-import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.8.1';
-import { ankiAutoLogs } from './anki.js?v=2.8.1';
+import { allLogs, getKV, openStore, persistent, putLogs, setKV } from './store.js?v=2.9.0';
+import { canonLog, defaultMeta, mergeLists, mergeMeta, renameActivity } from './merge.js?v=2.9.0';
+import { Sync } from './sync.js?v=2.9.0';
+import { parseInbox } from './inbox.js?v=2.9.0';
+import * as St from './stats.js?v=2.9.0';
+import * as Ch from './charts.js?v=2.9.0';
+import { buildExport } from './export.js?v=2.9.0';
+import { zip } from './zip.js?v=2.9.0';
+import { ankiTimePC, markSeenPC, PC, PC_ACTIONS, PC_REPORT, pcAvailable, refreshPC, runPC } from './pc.js?v=2.9.0';
+import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.9.0';
+import { ankiAutoLogs } from './anki.js?v=2.9.0';
 import {
-  addDays, dayOf, diffDays, eachDay, esc, fmtClock, fmtDate, fmtH, fmtMin, fmtMinShort, fmtNum, MONTHS, MONTHS_SHORT, pad, parseDuration,
-  startOfWeek, timerLogId, todayStr, uid,
-} from './util.js?v=2.8.1';
+  addDays, addMonths, dayOf, diffDays, eachDay, esc, fmtClock, fmtDate, fmtH, fmtMin, fmtMinShort, fmtNum, MONTHS, MONTHS_SHORT, pad, parseDuration,
+  startOfWeek, timerLogId, todayStr, uid, weekday,
+} from './util.js?v=2.9.0';
 
-const VERSION = '2.8.1';
+const VERSION = '2.9.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 // activity colours that read well on the dark background
 const PALETTE = ['#3ee6b5', '#7aa2ff', '#ffd27a', '#ff9ec4', '#b9a6ff', '#7fd1c7', '#e9a23b', '#ff8a6b', '#8fd3ff', '#c5e478'];
@@ -33,7 +33,8 @@ const S = {
   picks: null, // picks.json from the data repo: the PC's Anki recommendations on every device
   meta: defaultMeta(),
   device: { token: '', owner: 'Hasi-hby', repo: 'nihongo-tracker-data', name: guessDevice() },
-  ui: { view: 'home', theme: 'dark', period: 'week', homeRange: 'day', anchor: null, heatYear: null, logQ: '', logA: '', logDay: '', logLimit: 150,
+  ui: { view: 'home', theme: 'dark', period: 'week', homeRange: 'day', anchor: null, heatYear: null, logQ: '', logA: '', logDay: '',
+    logWeeks: 8, logOpen: null, logOpenNow: [], // the logs page: weeks shown, days opened by hand (null: the newest)
     nowReason: '', nowSkip: [], nowShown: null }, // the "Jetzt" card, this session only
   ver: 0,
 };
@@ -46,6 +47,8 @@ let animateView = true; // the first render and every page change slide in
 let countUp = true; // the streak counts up once per app start
 let animateCard = ''; // cards whose content was just switched (Heute/Woche, statistics period) build up anew
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wide = () => matchMedia('(min-width: 860px)').matches; // the desktop layout: tabs on top, no bottom bar
+let homeWide = false; // the layout the home page was last drawn in
 
 function guessDevice() {
   const ua = navigator.userAgent;
@@ -323,23 +326,75 @@ const ICON_PATHS = {
   flag: 'M5 2h2v20H5zm3 1h11l-2.5 4.5L19 12H8z',
   stack: 'M4 4h4v6H4zm0 7h4v9H4zm6-7h4v10h-4zm0 11h4v5h-4zm6-11h4v3h-4zm0 4h4v12h-4z',
   play: 'M8 5v14l11-7z',
+  search: 'M10 2a8 8 0 1 0 4.9 14.3l5.4 5.4 1.4-1.4-5.4-5.4A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z',
+  chevron: 'M9 6l6 6-6 6-1.4-1.4 4.6-4.6-4.6-4.6z',
+  up: 'M12 7l6 6-1.4 1.4-4.6-4.6-4.6 4.6L6 13z',
+  down: 'M12 17l-6-6 1.4-1.4 4.6 4.6 4.6-4.6L18 11z',
 };
 const icon = (name, size = 18) => `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${ICON_PATHS[name]}"/></svg>`;
 
-/** Top of the home page: the glowing streak, the last seven days, then today's lines. */
+/** The glowing streak and the last seven days; on a phone also the thin line towards an average day. */
+function heroBlock(d, { progress = true } = {}) {
+  const s = d.streak, avg = St.avgPerDay(d.dm, d.today);
+  const record = s.current > 0 && s.current >= s.longest;
+  return `<section class="hero ${d.sealed ? 'done' : ''} ${d.sealed && justSealed ? 'just-done' : ''}">
+      <div class="hero-num num">${fmtNum(s.current)}</div>
+      <div class="hero-sub">${s.current === 1 ? 'Tag' : 'Tage'} am Stück${record ? ' · Rekord' : ''}${d.sealed ? ' · <span class="done-mark">Tag erfüllt ✓</span>' : ''}</div>
+      ${progress ? todayProgress(d, avg) : ''}
+      ${Ch.weekBars(d.dm, d.today, { avg })}
+    </section>`;
+}
+
+/** When the chorus is due by the clock: before its hours, in them, or after (the day end then is near). */
+function chorusTime(cc) {
+  let hour = new Date().getHours();
+  if (hour < (settings().dayEnd || 0)) hour += 24; // with a custom day end the hours after midnight still belong to the evening before
+  return hour >= cc.until ? 'late' : hour >= cc.from ? 'now' : 'early';
+}
+
+/** Wide screens: today, the week, the total and the chorus side by side under the streak. */
+function statStrip(d) {
+  const s = d.streak, done = d.dm.get(d.today)?.total || 0;
+  const week = St.sumRange(d.dm, startOfWeek(d.today, ws()), d.today);
+  const avg = St.avgPerDay(d.dm, d.today);
+  const ms = St.nextMilestone(d.tot.total, avg, d.today);
+  const stat = (label, value, sub, id = '') => `<div class="stat" ${id}><span class="stat-label">${label}</span><b class="num">${value}</b>${sub}</div>`;
+  let todaySub = '<small></small>';
+  if (s.atRisk) todaySub = '<small class="warn">noch nichts, die Serie endet heute Nacht</small>';
+  else if (d.sealed) todaySub = '<small class="ok">Tag erfüllt ✓</small>';
+  else if (avg > 0) todaySub = done >= avg ? '<small class="ok">Schnitt erreicht ✓</small>' : `<small>noch ${fmtMin(avg - done)} bis zu deinem Schnitt</small>`;
+  const when = ms.date ? `${fmtNum(ms.hours)} h etwa am ${fmtDate(ms.date, { year: ms.date.slice(0, 4) !== d.today.slice(0, 4) })}` : `noch ${fmtNum(Math.ceil(ms.leftMin / 60))} h bis ${fmtNum(ms.hours)} h`;
+  let chorus = '';
+  const cc = chorusCfg();
+  if (cc.on) {
+    const c = d.chorus, clockEl = `<span class="num" id="cqCountdown">${fmtClock(msUntilDayEnd())}</span>`;
+    let sub;
+    if (c.state === 'done') sub = `<small class="ok">✓ erledigt · Serie ${days(c.current)}</small>`;
+    else if (c.state === 'penalty') sub = `<small class="warn">Nachholtag, noch ${clockEl}</small>`;
+    else {
+      const t = chorusTime(cc);
+      sub = t === 'now' ? '<small class="ok">Jetzt ist Chorus-Zeit</small>'
+        : t === 'late' ? `<small class="warn">noch ${clockEl}${c.current > 0 ? ', sonst Nachholtag' : ''}</small>`
+          : `<small>ab ${cc.from} Uhr · Serie ${days(c.current)}</small>`;
+    }
+    const btn = c.state === 'done' ? '' : `<button class="line-btn ${c.state === 'penalty' ? 'warn' : ''}" data-action="chorus-log">Loggen</button>`;
+    chorus = stat(`Chorus heute${btn}`, `${fmtMin(c.doneToday)} / ${fmtMin(c.need)}`, sub);
+  }
+  return `<section class="card stat-strip">
+    ${stat('heute', `<span class="${justLogged ? 'flash' : ''}">${fmtMin(done)}</span>`, todaySub)}
+    ${stat('diese Woche', fmtH(week), avg > 0 ? `<small>Ø ${fmtMinShort(avg)} am Tag zuletzt</small>` : '<small></small>')}
+    ${stat('gesamt', `${fmtNum(Math.floor(d.tot.total / 60))} h`, `<small>${when}</small>`)}
+    ${chorus}</section>`;
+}
+
+/** Top of the home page on a phone: the streak, then today's lines. */
 function headCard(d) {
   const s = d.streak;
   const week = St.sumRange(d.dm, startOfWeek(d.today, ws()), d.today);
   const avg = St.avgPerDay(d.dm, d.today);
   const ms = St.nextMilestone(d.tot.total, avg, d.today);
   const when = ms.date ? `${SEP}<span class="nw">etwa ${fmtDate(ms.date, { year: ms.date.slice(0, 4) !== d.today.slice(0, 4) })}</span>` : '';
-  const record = s.current > 0 && s.current >= s.longest;
-  return `<section class="hero ${d.sealed ? 'done' : ''} ${d.sealed && justSealed ? 'just-done' : ''}">
-      <div class="hero-num num">${fmtNum(s.current)}</div>
-      <div class="hero-sub">${s.current === 1 ? 'Tag' : 'Tage'} am Stück${record ? ' · Rekord' : ''}${d.sealed ? ' · <span class="done-mark">Tag erfüllt ✓</span>' : ''}</div>
-      ${todayProgress(d, avg)}
-      ${Ch.weekBars(d.dm, d.today, { avg })}
-    </section>
+  return `${heroBlock(d)}
     <div class="lines">
       <div class="line"><span>heute <b class="num ${justLogged ? 'flash' : ''}">${fmtMin(d.dm.get(d.today)?.total || 0)}</b></span><span>Woche <b class="num">${fmtH(week)}</b></span></div>
       ${s.atRisk ? '<div class="line warn">Heute ist noch nichts geloggt. Ohne Log endet die Serie heute Nacht.</div>' : ''}
@@ -421,12 +476,11 @@ function chorusBlock(d) {
       <div class="bar"><i style="width:${pct(done / need)}%"></i></div>
       <div class="line-top"><span class="num">${fmtMin(done)} / ${fmtMin(need)}</span>${logBtn}</div></div>`;
   }
-  // open; with a custom day end the hours after midnight still belong to the evening before
-  let hour = new Date().getHours();
-  if (hour < (settings().dayEnd || 0)) hour += 24;
+  // open
+  const time = chorusTime(cc);
   let hint = `ab ${cc.from} Uhr · ${serie}`, cls = '';
-  if (hour >= cc.from && hour < cc.until) { hint = `Jetzt ist Chorus-Zeit, ${fmtMin(need)} genügen`; cls = 'now'; }
-  else if (hour >= cc.until) {
+  if (time === 'now') { hint = `Jetzt ist Chorus-Zeit, ${fmtMin(need)} genügen`; cls = 'now'; }
+  else if (time === 'late') {
     hint = c.current > 0
       ? `Noch <b class="num" id="cqCountdown">${fmtClock(msUntilDayEnd())}</b>, sonst wird morgen ein Nachholtag`
       : `Heute geht noch was: <b class="num" id="cqCountdown">${fmtClock(msUntilDayEnd())}</b>`;
@@ -436,10 +490,10 @@ function chorusBlock(d) {
     <div class="line-sub">${hint}</div></div>`;
 }
 
-function shortcutsCard() {
+function shortcutsCard({ big = false } = {}) {
   return `<div class="card plain"><div class="card-head"><h2>${icon('bolt')} Schnell loggen</h2>
       <button class="btn btn-sm btn-ghost" data-action="goto-settings" data-anchor="shortcuts">${icon('edit', 14)} Bearbeiten</button></div>
-    <div class="shortcuts">${shortcuts().map((sc, i) => `<button class="sc" data-action="shortcut" data-id="${esc(sc.id)}" style="--c:${colorOf(sc.a)}">
+    <div class="shortcuts ${big ? 'big' : ''}">${shortcuts().map((sc, i) => `<button class="sc" data-action="shortcut" data-id="${esc(sc.id)}" style="--c:${colorOf(sc.a)}">
       <b>${esc(sc.a)}</b><span class="num">${fmtMin(sc.m)}</span>${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}</button>`).join('')}
       <button class="sc sc-add" data-action="new-log"><b>${icon('plus', 16)} Aktivität</b><span>frei eintragen</span><kbd>N</kbd></button></div></div>`;
 }
@@ -465,7 +519,8 @@ function goalHistoryRow(q, d) {
     <span>in ${hits} der letzten ${hist.length} ${week ? 'Wochen' : 'Monate'} erreicht</span></div>`;
 }
 
-function goalsPanel(d) {
+function goalsPanel(d, { glass = false } = {}) {
+  const box = `card ${glass ? '' : 'plain'}`;
   const row = ({ q, p }) => {
     const pace = p.complete ? null : St.questPace(q, d.dm, d.today, ws());
     return `<button class="quest ${p.complete ? 'done' : ''}" data-action="quest-edit" data-id="${esc(q.id)}">
@@ -478,7 +533,7 @@ function goalsPanel(d) {
   const head = `<div class="card-head"><h2>${icon('target')} Ziele</h2>
     <button class="btn btn-sm btn-ghost" data-action="quest-new">${icon('plus', 14)} Ziel</button></div>`;
   if (!d.goals.length) {
-    return `<div class="card plain">${head}
+    return `<div class="${box}">${head}
       <p class="muted small" style="margin:0 0 10px">Eigene Ziele für den Tag, die Woche oder den Monat. Oder nimm einen Vorschlag:</p>
       <div class="row">
         <button class="btn btn-sm" data-action="quest-suggest" data-scope="day" data-a="" data-m="180">Täglich 3 h gesamt</button>
@@ -487,7 +542,7 @@ function goalsPanel(d) {
       </div></div>`;
   }
   const groups = St.QUEST_SCOPES.map((s) => [s.id, d.goals.filter(({ q }) => q.scope === s.id)]).filter(([, l]) => l.length);
-  return `<div class="card plain">${head}
+  return `<div class="${box}">${head}
     ${groups.map(([scope, list]) => `<div class="goal-group">${GOAL_TITLES[scope]}</div>${list.map(row).join('')}`).join('')}
     ${d.goals.some(({ q }) => q.scope === 'day') ? `<div class="quest-streak">Tagesziele erfüllt: <b class="num">${d.qh.streak}</b> Tage in Folge · Bestwert ${d.qh.best}</div>` : ''}
   </div>`;
@@ -735,21 +790,39 @@ function nowCard() {
 
 function viewHome() {
   const d = D();
+  homeWide = wide();
   const recent = [...d.live].sort((a, b) => b.t - a.t).slice(0, 6);
+  const welcome = !S.device.token && !d.live.length ? `<div class="card"><div class="card-head"><h2>Willkommen</h2></div>
+      <p style="margin:0 0 12px">Verbinde dieses Gerät mit deinem privaten Daten-Repo, dann lädt dein kompletter Verlauf.</p>
+      <button class="btn btn-primary" data-action="goto-settings" data-anchor="sync">Gerät verbinden</button></div>` : '';
+  const recentCard = `<div class="card"><div class="card-head"><h2>${icon('history')} Letzte Aktivität</h2><button class="btn btn-sm btn-ghost" data-view="logs">Alle Logs →</button></div>
+      <div class="list">${recent.length ? recent.map((l) => logItem(l)).join('') : '<p class="muted">Noch keine Logs.</p>'}</div></div>`;
+  if (homeWide) {
+    // the streak next to big shortcut tiles, the day's numbers in one strip below
+    return `<div class="grid">
+      <div class="home-head">${heroBlock(d, { progress: false })}${shortcutsCard({ big: true })}</div>
+      ${statStrip(d)}
+      ${nowCard()}
+      ${weekRecapCard(d)}
+      ${welcome}
+      <div class="cols-2">${goalsPanel(d, { glass: true })}${timerCard()}</div>
+      ${todayCard(d)}
+      ${ankiCard()}
+      ${heatCard(d)}
+      ${recentCard}
+    </div>`;
+  }
   return `<div class="grid">
     ${headCard(d)}
     ${nowCard()}
     ${weekRecapCard(d)}
-    ${!S.device.token && !d.live.length ? `<div class="card"><div class="card-head"><h2>Willkommen</h2></div>
-      <p style="margin:0 0 12px">Verbinde dieses Gerät mit deinem privaten Daten-Repo, dann lädt dein kompletter Verlauf.</p>
-      <button class="btn btn-primary" data-action="goto-settings" data-anchor="sync">Gerät verbinden</button></div>` : ''}
+    ${welcome}
     <div class="cols-2">${shortcutsCard()}${goalsPanel(d)}</div>
     ${todayCard(d)}
     ${timerCard()}
     ${ankiCard()}
     ${heatCard(d)}
-    <div class="card"><div class="card-head"><h2>${icon('history')} Letzte Aktivität</h2><button class="btn btn-sm btn-ghost" data-view="logs">Alle Logs →</button></div>
-      <div class="list">${recent.length ? recent.map((l) => logItem(l)).join('') : '<p class="muted">Noch keine Logs.</p>'}</div></div>
+    ${recentCard}
   </div>`;
 }
 
@@ -781,21 +854,26 @@ function trendNote(d) {
   return `<div class="trend-note"><span class="trend-key"></span><span class="nw">Ø 30 Tage: jetzt <b class="num">${fmtMin(now)}</b> am Tag</span>${SEP}<span class="nw">vor 30 Tagen ${fmtMin(before)}</span></div>`;
 }
 
-/** Weekday × clock hour grid for the period (drawn by drawHours) and where most of the time goes. */
+/** Minutes per clock hour in the period as 24 bars, the busiest one glowing, and the parts of the day. */
 function hoursCard(d, range) {
   const g = St.hourGrid(d.live, range.start, range.end);
-  const head = `<div class="card-head"><h2>${icon('clock')} Wann du lernst</h2><span class="sub">geschätzt aus Log-Zeit und Dauer</span></div>`;
-  if (!g.total) return `<div class="card" data-swap="stats">${head}<p class="muted">Keine Logs in diesem Zeitraum.</p></div>`;
+  const title = `<h2>${icon('clock')} Wann du lernst</h2>`;
+  if (!g.total) return `<div class="card" data-swap="stats"><div class="card-head">${title}</div><p class="muted">Keine Logs in diesem Zeitraum.</p></div>`;
   const top = (arr) => arr.indexOf(Math.max(...arr));
-  const h = top(g.byHour), wd = top(g.byWd);
+  const h = top(g.byHour), wd = top(g.byWd), max = g.byHour[h];
+  const share = (m) => Math.round((m / g.total) * 100);
+  const bars = g.byHour.map((m, i) => `<i class="${i === h ? 'peak' : m ? '' : 'none'}" style="height:${m ? Math.max(4, (m / max) * 100).toFixed(1) : 3}%"
+    title="${i}–${i + 1} Uhr · ${fmtMin(m)} (${share(m)} %)"></i>`).join('');
   const parts = DAY_PARTS.map(([name, a, b]) => {
     let m = 0;
     for (let x = a; x < b; x++) m += g.byHour[x % 24];
-    return `<span class="nw" title="${a}–${b % 24} Uhr">${name} <b class="num">${Math.round((m / g.total) * 100)} %</b></span>`;
+    return `<span title="${a}–${b % 24} Uhr">${name} <b class="num">${share(m)} %</b></span>`;
   });
-  return `<div class="card" data-swap="stats">${head}
-    <div class="scroll-x" id="hourBox"></div>
-    <div class="hg-sum"><span class="nw">meiste Zeit <b>${h}–${h + 1} Uhr</b></span>${SEP}<span class="nw">stärkster Tag <b>${WD_LONG[wd]}</b></span>${SEP}${parts.join(SEP)}</div></div>`;
+  return `<div class="card" data-swap="stats"><div class="card-head">${title}<span class="sub">meist ${h}–${h + 1} Uhr</span></div>
+    <div class="hours" role="img" aria-label="Lernzeit nach Uhrzeit, am meisten von ${h} bis ${h + 1} Uhr">${bars}</div>
+    <div class="hours-axis num" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 Uhr</span></div>
+    <div class="parts">${parts.join('')}<span>stärkster Tag <b>${WD_LONG[wd]}</b></span></div>
+    <p class="muted small" style="margin:10px 0 0">geschätzt aus Log-Zeit und Dauer</p></div>`;
 }
 
 /** Each month's mix of activities over the whole history (drawn by drawShares), this month against the last. */
@@ -838,24 +916,42 @@ function viewStats() {
   const counts = {};
   for (const l of d.live) if (l.d >= range.start && l.d <= range.end) counts[l.a] = (counts[l.a] || 0) + 1;
   const isNow = range.start <= d.today && d.today <= range.end;
+  // the period's total, big and glowing like the streak, against the same stretch of the period before
+  const prevName = { week: 'Vorwoche', month: MONTHS[+addMonths(range.start, -1).slice(5, 7) - 1], year: String(+range.start.slice(0, 4) - 1) }[p];
+  const delta = rc.pct != null
+    ? `<span class="${rc.pct < 0 ? 'down' : 'up'}">${rc.pct >= 0 ? '+' : '−'}${Math.abs(rc.pct)} %</span> ggü. ${prevName}${isNow ? ' (gleich viele Tage)' : ''}`
+    : p === 'all' ? `seit ${fmtDate(d.firstDay)}${SEP}${fmtNum(agg.count)} Logs` : `${fmtNum(agg.count)} Logs`;
+  const share = (a) => Math.round((agg.by[a.name] / agg.total) * 100);
+  const mini = (label, value, sub) => `<div><span>${label}</span><b class="num">${value}</b><small>${sub}</small></div>`;
   return `<div class="grid">
-    <div class="card" data-swap="stats"><div class="card-head">
-      <div class="seg">${St.PERIODS.map((x) => `<button class="${x.id === p ? 'active' : ''}" data-action="period" data-p="${x.id}">${x.label}</button>`).join('')}</div>
-      ${p !== 'all' ? `<div class="row"><button class="btn btn-sm" data-action="shift" data-dir="-1">←</button><b class="num">${esc(range.label)}</b>
-        <button class="btn btn-sm" data-action="shift" data-dir="1" ${range.end >= d.today ? 'disabled' : ''}>→</button>
-        ${isNow ? '' : '<button class="btn btn-sm" data-action="shift" data-dir="0">Heute</button>'}</div>` : `<b>${esc(range.label)}</b>`}</div>
-      <div class="cols-2">
-        <div class="row" style="gap:20px;align-items:center">
-          ${Ch.donut(list.map((a) => ({ label: a.name, value: agg.by[a.name], color: a.color })), { center: fmtH(agg.total), sub: `${fmtNum(agg.count)} Logs`, count: { to: agg.total, fmt: 'h' } })}
-          <div class="legend" style="flex:1;min-width:180px">${list.map((a) => `<div class="legend-row"><span class="sw" style="background:${a.color}"></span>
-            <span>${esc(a.name)}</span><span class="num">${fmtH(agg.by[a.name])}</span><span class="pct num">${Math.round((agg.by[a.name] / agg.total) * 100)} %</span></div>`).join('') || '<span class="muted">Keine Logs in diesem Zeitraum.</span>'}</div>
+    <div class="stats-top" data-swap="stats">
+      <div class="stats-nav">
+        <div class="seg">${St.PERIODS.map((x) => `<button class="${x.id === p ? 'active' : ''}" data-action="period" data-p="${x.id}">${x.label}</button>`).join('')}</div>
+        ${p !== 'all' ? `<div class="row">${isNow ? '' : '<button class="btn btn-sm" data-action="shift" data-dir="0">Heute</button>'}
+          <button class="icon-btn" data-action="shift" data-dir="-1" aria-label="Zeitraum davor">←</button>
+          <button class="icon-btn" data-action="shift" data-dir="1" ${range.end >= d.today ? 'disabled' : ''} aria-label="Zeitraum danach">→</button></div>` : ''}
+      </div>
+      <section class="hero stat-hero">
+        <div class="stat-range">${esc(range.label)}</div>
+        <div class="stat-big num" data-countup="${agg.total}">${fmtH(agg.total)}</div>
+        <div class="stat-delta">${delta}</div>
+      </section>
+      <div class="stats-side">
+        ${list.length ? `<div class="mix" role="img" aria-label="${esc(list.map((a) => `${a.name} ${share(a)} %`).join(', '))}">
+            ${list.map((a) => `<i style="--c:${a.color};flex:${agg.by[a.name]}" title="${esc(a.name)} · ${fmtH(agg.by[a.name])}"></i>`).join('')}</div>
+          <div class="mix-legend">${list.map((a) => `<span style="--c:${a.color}"><span class="dot"></span>${esc(a.name)} <b class="num">${share(a)} %</b></span>`).join('')}</div>`
+    : '<p class="muted" style="margin:0">Keine Logs in diesem Zeitraum.</p>'}
+        <div class="mini-tiles">
+          ${mini('Ø pro Tag', fmtMinShort(rc.avg), `über ${days(rc.elapsed)}`)}
+          ${mini('Bester Tag', rc.best ? fmtMinShort(rc.best.total) : '–', rc.best ? fmtDate(rc.best.d, { weekday: true, year: p === 'all' }) : 'noch keiner')}
+          ${mini('aktiv', `${fmtNum(rc.active)} / ${fmtNum(rc.elapsed)}`, 'Tage mit Logs')}
         </div>
-        ${recapTiles(rc, p, isNow)}
-      </div></div>
+      </div>
+    </div>
+    ${hoursCard(d, range)}
     <div class="card" data-swap="stats"><div class="card-head"><h2>Verlauf</h2><span class="sub">Stunden pro ${p === 'week' || p === 'month' ? 'Tag' : 'Monat'} · Linie: kumuliert (rechte Achse)
         · gestrichelt: Ø 30 Tage${p === 'week' || p === 'month' ? '' : ', auf den Monat gerechnet'}</span></div>
       <div class="scroll-x" id="barsBox" data-range="1"></div>${trendNote(d)}</div>
-    ${hoursCard(d, range)}
     <div class="card" data-swap="stats"><div class="card-head"><h2>Aktivitäten</h2></div><div class="list">
       ${list.map((a) => `<div class="item"><span class="dot" style="background:${a.color}"></span><div class="what"><b>${esc(a.name)}</b>
         <div class="note">${fmtNum(counts[a.name] || 0)} Logs · Ø ${fmtMin(agg.by[a.name] / (counts[a.name] || 1))} pro Log</div></div>
@@ -869,7 +965,6 @@ function viewStats() {
 /** The statistics charts that need the measured width of their box. */
 function drawStats() {
   drawBars();
-  drawHours();
   drawShares();
 }
 
@@ -886,13 +981,6 @@ function drawBars() {
   box.scrollLeft = box.scrollWidth;
 }
 
-function drawHours() {
-  const box = $('#hourBox');
-  if (!box) return;
-  const d = D(), range = statsRange(d);
-  box.innerHTML = Ch.hourGrid(St.hourGrid(d.live, range.start, range.end), { width: Math.max(box.clientWidth, 280) });
-}
-
 function drawShares() {
   const box = $('#shareBox');
   if (!box) return;
@@ -902,36 +990,87 @@ function drawShares() {
   box.scrollLeft = box.scrollWidth;
 }
 
+// ---- Logs: the weeks, one line per day; a day opens to its logs --------------------------------
+
+const LOG_WEEKS = 8; // weeks per page
+
 function viewLogs() {
-  return `<div class="grid"><div class="card">
-    <div class="row" style="margin-bottom:6px">
-      <input type="search" id="logQ" placeholder="Suchen (Aktivität, Notiz, Medium)…" value="${esc(S.ui.logQ)}" style="flex:2;min-width:180px">
-      <select id="logA" style="flex:1;min-width:150px"><option value="">Alle Aktivitäten</option>
-        ${chartActs(D().tot.by).map((a) => `<option ${S.ui.logA === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
-      ${S.ui.logDay ? `<button class="btn btn-sm btn-primary" data-action="clear-day">${fmtDate(S.ui.logDay, { weekday: true })} ✕</button>` : ''}
-    </div>
-    <div id="logList"></div></div></div>`;
+  const d = D();
+  const chip = (name, color) => `<button class="chip ${S.ui.logA === name ? 'on' : ''}" data-action="log-act" data-a="${esc(name)}"
+    ${color ? `style="--c:${color}"` : ''} aria-pressed="${S.ui.logA === name}">${color ? '<span class="dot"></span>' : ''}${esc(name || 'Alle')}</button>`;
+  const used = chartActs(d.tot.by).filter((a) => d.tot.by[a.name] > 0);
+  return `<div class="grid logs-page">
+    <label class="search">${icon('search')}<input type="search" id="logQ" placeholder="Suchen (Aktivität, Notiz, Medium) …" value="${esc(S.ui.logQ)}" aria-label="Logs durchsuchen"></label>
+    <div class="chips" role="group" aria-label="Nach Aktivität filtern">${chip('', '')}${used.map((a) => chip(a.name, a.color)).join('')}</div>
+    ${S.ui.logDay ? `<div class="row"><button class="chip on" data-action="clear-day">${fmtDate(S.ui.logDay, { weekday: true })} ${icon('close', 14)}</button></div>` : ''}
+    <div id="logList"></div></div>`;
+}
+
+/** The log lines of an opened day: time, activity (with medium and note), minutes; a tap edits. */
+function logLine(l) {
+  return `<button class="lline" data-action="edit-log" data-id="${esc(l.id)}" style="--c:${colorOf(l.a)}" aria-label="${esc(l.a)}, ${fmtMin(l.m)} bearbeiten">
+    <span class="num muted">${clock(l.t)}</span>
+    <span class="lline-what"><span class="dot"></span><span>${esc(l.a)}${l.md ? ` <span class="muted">· ${esc(l.md)}</span>` : ''}${l.n ? `<small>${esc(l.n)}</small>` : ''}</span></span>
+    <span class="num">${fmtMin(l.m)}${l.src === 'anki' ? ' <span class="muted small">auto</span>' : ''}</span>${icon('edit', 14)}</button>`;
 }
 
 function renderLogList() {
   const box = $('#logList');
   if (!box) return;
   const d = D(), q = S.ui.logQ.trim().toLowerCase();
+  const filtered = !!(q || S.ui.logA || S.ui.logDay);
   const rows = d.live.filter((l) => (!S.ui.logA || l.a === S.ui.logA) && (!S.ui.logDay || l.d === S.ui.logDay)
-    && (!q || `${l.a} ${l.n || ''} ${l.md || ''}`.toLowerCase().includes(q))).sort((a, b) => (b.d === a.d ? b.t - a.t : b.d < a.d ? -1 : 1));
-  const shown = rows.slice(0, S.ui.logLimit);
-  let html = '', day = null;
-  for (const l of shown) {
-    if (l.d !== day) {
-      day = l.d;
-      const tot = rows.filter((x) => x.d === day).reduce((s, x) => s + x.m, 0);
-      html += `<div class="day-head"><span>${relDay(day) === 'heute' || relDay(day) === 'gestern' ? relDay(day) + ', ' + fmtDate(day) : fmtDate(day, { weekday: true })}</span><span class="num">${fmtMin(tot)}</span></div>`;
-    }
-    html += logItem(l, { date: false });
+    && (!q || `${l.a} ${l.n || ''} ${l.md || ''}`.toLowerCase().includes(q)));
+  const sum = rows.reduce((s, x) => s + x.m, 0);
+  const head = `<div class="muted small log-sum">${fmtNum(rows.length)} Logs · ${fmtH(sum)}</div>`;
+  if (!rows.length) { box.innerHTML = `${head}<p class="muted">Nichts gefunden.</p>`; return; }
+
+  const days = new Map(); // day -> { logs, total, by }
+  for (const l of rows) {
+    let e = days.get(l.d);
+    if (!e) days.set(l.d, (e = { logs: [], total: 0, by: {} }));
+    e.logs.push(l);
+    e.total += l.m;
+    e.by[l.a] = (e.by[l.a] || 0) + l.m;
   }
-  box.innerHTML = `<div class="muted small">${fmtNum(rows.length)} Logs · ${fmtH(rows.reduce((s, x) => s + x.m, 0))}</div>
-    <div class="list">${html || '<p class="muted">Nichts gefunden.</p>'}</div>
-    ${rows.length > shown.length ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn" data-action="more-logs">Mehr anzeigen (${fmtNum(rows.length - shown.length)} weitere)</button></div>` : ''}`;
+  const keys = [...days.keys()].sort();
+  const first = keys[0], last = filtered ? keys.at(-1) : (keys.at(-1) > d.today ? keys.at(-1) : d.today);
+  // without a filter every day shows, so the gaps do too; with one only the days it finds
+  const weeks = [];
+  let s = startOfWeek(last, ws());
+  for (; s >= startOfWeek(first, ws()) && weeks.length < S.ui.logWeeks; s = addDays(s, -7)) {
+    const end = addDays(s, 6), list = [];
+    for (let x = end < last ? end : last; x >= s; x = addDays(x, -1)) if (days.has(x) || (!filtered && x >= first)) list.push(x);
+    if (list.length) weeks.push({ s, end, list });
+  }
+  const more = s >= startOfWeek(first, ws());
+  const max = Math.max(1, ...weeks.flatMap((w) => w.list.map((x) => days.get(x)?.total || 0)));
+  const open = S.ui.logOpen || new Set(q ? keys : [S.ui.logDay || keys.at(-1)]);
+  S.ui.logOpenNow = [...open];
+  const thisWeek = startOfWeek(d.today, ws());
+  const acts = chartActs(d.tot.by);
+
+  const dayRow = (x) => {
+    const e = days.get(x), mark = `<span class="drow-d ${x === d.today ? 'today' : ''}"><b>${WD[weekday(x)]}</b> <span>${+x.slice(8)}.</span></span>`;
+    if (!e) return `<div class="drow empty">${mark}<span class="drow-track"></span><b class="num">–</b><span></span></div>`;
+    const segs = acts.filter((a) => e.by[a.name]).map((a) => `<i style="--c:${a.color};flex:${e.by[a.name]}"></i>`).join('');
+    const isOpen = open.has(x);
+    return `<button class="drow ${isOpen ? 'open' : ''}" data-action="log-day" data-day="${x}" aria-expanded="${isOpen}" title="${fmtDate(x, { weekday: true })}">
+        ${mark}<span class="drow-track"><span class="drow-fill ${e.total === max ? 'best' : ''}" style="width:${pct(e.total / max)}%">${segs}</span></span>
+        <b class="num">${fmtMinShort(e.total)}</b>${icon('chevron', 14)}</button>
+      ${isOpen ? `<div class="drow-logs">${[...e.logs].sort((a, b) => b.t - a.t).map(logLine).join('')}</div>` : ''}`;
+  };
+  const weekCard = (w) => {
+    const tot = w.list.reduce((t, x) => t + (days.get(x)?.total || 0), 0);
+    const active = w.list.filter((x) => days.has(x)).length;
+    const name = w.s === thisWeek ? 'Diese Woche' : w.s === addDays(thisWeek, -7) ? 'Letzte Woche'
+      : `${fmtDate(w.s, { year: false })} – ${fmtDate(w.end, { year: w.end.slice(0, 4) !== d.today.slice(0, 4) })}`;
+    return `<section class="card week-card"><div class="wk-head"><b>${name}</b>
+      <span class="small muted num">${fmtMinShort(tot)}${active > 1 ? `${SEP}<span title="pro Tag mit Logs">Ø ${fmtMinShort(tot / active)}</span>` : ''}</span></div>
+      ${w.list.map(dayRow).join('')}</section>`;
+  };
+  box.innerHTML = `${head}<div class="grid">${weeks.map(weekCard).join('')}</div>
+    ${more ? `<div class="row" style="justify-content:center;margin-top:14px"><button class="btn" data-action="more-logs">Ältere Wochen</button></div>` : ''}`;
 }
 
 const HOURS = (sel) => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === sel ? 'selected' : ''}>${h}:00 Uhr</option>`).join('');
@@ -950,55 +1089,59 @@ function syncText() {
   }[s.kind] || '';
 }
 
-function viewSettings() {
-  const set = settings(), d = D();
-  return `<div class="grid">
-    <div class="card" id="sec-sync"><div class="card-head"><h2>Sync (GitHub)</h2><span class="sub" id="syncText">${esc(syncText())}</span></div>
-      <div class="form-grid">
+// the settings page's sections, in page order, for the jump bar at its top
+const SETTINGS_SECTIONS = [['sync', 'Sync'], ['shortcuts', 'Shortcuts'], ['quests', 'Ziele'], ['acts', 'Aktivitäten'],
+  ['chorus', 'Chorus'], ['general', 'Allgemein'], ['inbox', 'Ohne App'], ['export', 'Daten']];
+
+/** Connected: a status line with the form folded away. Not yet: the form and the token guide open. */
+function syncCard() {
+  const connected = !!S.device.token;
+  const form = `<div class="form-grid">
         <label class="field"><span>Gerätename</span><input type="text" id="devName" value="${esc(S.device.name)}"></label>
         <label class="field"><span>Privates Daten-Repo</span><input type="text" id="devRepo" value="${esc(`${S.device.owner}/${S.device.repo}`)}"></label>
         <label class="field full"><span>GitHub-Token (bleibt nur auf diesem Gerät)</span>
-          <input type="password" id="devToken" autocomplete="off" placeholder="${S.device.token ? 'gespeichert ✓ (zum Ändern neu einfügen)' : 'github_pat_…'}"></label>
+          <input type="password" id="devToken" autocomplete="off" placeholder="${connected ? 'gespeichert ✓ (zum Ändern neu einfügen)' : 'github_pat_…'}"></label>
       </div>
       <div class="row" style="margin-top:12px"><button class="btn btn-primary" data-action="sync-connect">Verbinden &amp; testen</button>
-        <button class="btn" data-action="sync-now" ${S.device.token ? '' : 'disabled'}>Jetzt synchronisieren</button>
-        ${S.device.token ? '<span class="spacer"></span><button class="btn btn-danger btn-sm" data-action="sync-disconnect">Token entfernen</button>' : ''}</div>
-      <details class="guide" style="margin-top:14px" ${S.device.token ? '' : 'open'}><summary>So erstellst du einen Token (einmal pro Gerät)</summary><ol>
+        ${connected ? '<span class="spacer"></span><button class="btn btn-danger btn-sm" data-action="sync-disconnect">Token entfernen</button>' : ''}</div>`;
+  const guide = `<details class="guide" ${connected ? '' : 'open'}><summary>So erstellst du einen Token (einmal pro Gerät)</summary><ol>
         <li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → Fine-grained token erstellen</a> (eingeloggt als <b>Hasi-hby</b>).</li>
         <li>Name z. B. „Tsuzuku ${esc(S.device.name)}“, Ablaufdatum nach Wunsch (max. 1 Jahr oder „No expiration“).</li>
         <li><b>Repository access</b> → „Only select repositories“ → <code>nihongo-tracker-data</code>.</li>
         <li><b>Permissions</b> → Repository permissions → <b>Contents: Read and write</b>. Sonst nichts.</li>
         <li>„Generate token“, kopieren, oben einfügen und „Verbinden &amp; testen“ drücken.</li>
-      </ol><p class="muted small">Ein Token pro Gerät: Geht ein Handy verloren, löschst du nur dessen Token auf GitHub.</p></details>
-    </div>
+      </ol><p class="muted small">Ein Token pro Gerät: Geht ein Handy verloren, löschst du nur dessen Token auf GitHub.</p></details>`;
+  if (!connected) {
+    return `<div class="card" id="sec-sync"><div class="card-head"><h2>Sync (GitHub)</h2><span class="sub" id="syncText">${esc(syncText())}</span></div>
+      ${form}<div style="margin-top:14px">${guide}</div></div>`;
+  }
+  return `<div class="card" id="sec-sync">
+      <div class="sync-head"><span class="sync-dot" id="syncDot" data-kind="${syncState().kind}"></span><h2>Sync</h2>
+        <span class="sub" id="syncText">${esc(syncText())}</span></div>
+      <p class="muted small" style="margin:6px 0 12px">${esc(S.device.name)} · ${esc(S.device.owner)}/${esc(S.device.repo)} · Token gespeichert</p>
+      <div class="row"><button class="btn btn-sm" data-action="sync-now">Jetzt synchronisieren</button></div>
+      <details class="guide" style="margin-top:14px"><summary>Gerät, Repo oder Token ändern</summary><div style="margin-top:12px">${form}</div></details>
+      <div style="margin-top:10px">${guide}</div></div>`;
+}
 
-    <div class="card" id="sec-inbox"><div class="card-head"><h2>${icon('bolt')} Loggen ohne App</h2><span class="sub">Siri, Widget, Apple Watch, PC</span></div>
-      <p class="muted small" style="margin:0 0 12px">Alles, was eine Datei in <code>inbox/</code> im Daten-Repo ablegt, wird beim nächsten Sync ein normaler Log, auch wenn die App gerade zu ist.
-        Format: <code>{"a":"Immersion","m":20,"md":"…","t":"…","src":"siri"}</code>, Pflicht sind nur <code>a</code> (Aktivität) und <code>m</code> (Minuten).</p>
-      <details class="guide"><summary>iOS-Kurzbefehl einrichten</summary><ol>
-        <li>Eigenen <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained Token</a> „Tsuzuku Kurzbefehl“: nur <code>${esc(S.device.repo)}</code>, <b>Contents: Read and write</b>.</li>
-        <li>Kurzbefehle-App → <b>+</b> → <b>„Nach Eingabe fragen“</b> (Zahl, „Wie viele Minuten?“). Für einen 1-Tipp-Log stattdessen eine feste Zahl nehmen.</li>
-        <li><b>„Wörterbuch“</b>: <code>a</code> = Immersion, <code>m</code> = Eingabe (Zahl), <code>t</code> = Aktuelles Datum (Format ISO 8601), <code>src</code> = siri, optional <code>md</code> = Medium.</li>
-        <li><b>„Base64-Codierung“</b> auf das Wörterbuch, Zeilenumbrüche: <i>Keine</i>.</li>
-        <li><b>„Inhalt von URL abrufen“</b>: <code>https://api.github.com/repos/${esc(S.device.owner)}/${esc(S.device.repo)}/contents/inbox/</code> + Aktuelles Datum (Benutzerdefiniert <code>yyyyMMdd-HHmmss</code>) + <code>.json</code>.
-          Methode <b>PUT</b>, Header <code>Authorization</code> = <code>Bearer &lt;Token&gt;</code>, Hauptteil <b>JSON</b>: <code>message</code> = Kurzbefehl, <code>content</code> = Base64-Text.</li>
-        <li>Starten per Siri (Name des Kurzbefehls), Home-Bildschirm-Widget, Apple Watch oder NFC-Automation.</li>
-      </ol></details>
-      <details class="guide" style="margin-top:10px"><summary>Vom PC oder aus eigenen Skripten</summary>
-        <code class="code-block">python tools/log.py Immersion 25 --md "Frieren S1E03"</code>
-        <p class="muted small" style="margin:0">Legt die Datei im Daten-Klon an und pusht sie mit deinem normalen Git-Login. Aus Python: <code>from log import log</code>.</p></details>
-    </div>
+function viewSettings() {
+  const set = settings(), d = D();
+  return `<div class="grid">
+    <nav class="chips jump" aria-label="Abschnitte">${SETTINGS_SECTIONS.map(([id, label], i) => `<button class="chip ${i ? '' : 'on'}"
+      data-action="jump" data-anchor="${id}">${label}</button>`).join('')}</nav>
+    ${syncCard()}
 
-    <div class="card" id="sec-shortcuts"><div class="card-head"><h2>Shortcuts</h2><span class="sub">Standard-Dauer pro Shortcut · Tasten 1–9</span></div>
+    <div class="card" id="sec-shortcuts"><div class="card-head"><h2>${icon('bolt')} Shortcuts</h2><span class="sub">Standard-Dauer pro Shortcut · Tasten 1–9</span></div>
       <label class="toggle"><input type="checkbox" data-change="set-instant" ${set.instantShortcuts ? 'checked' : ''}>
         <span><b>Sofort loggen</b><br><span class="muted small">Aus: Ein Tipp öffnet den Schnell-Log, dort passt du die tatsächliche Dauer an. An: Es wird direkt die Standard-Dauer geloggt.</span></span></label>
-      <div class="list">${shortcuts().map((sc, i, arr) => `<div class="item" style="grid-template-columns:minmax(0,1fr) 76px auto">
-        <select data-change="sc-a" data-id="${esc(sc.id)}">${ACT_OPTS(sc.a)}</select>
-        <input type="number" min="1" data-change="sc-m" data-id="${esc(sc.id)}" value="${sc.m}" aria-label="Minuten">
-        <div class="right"><button class="link" data-action="sc-move" data-id="${esc(sc.id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
-          <button class="link" data-action="sc-move" data-id="${esc(sc.id)}" data-dir="1" ${i === arr.length - 1 ? 'disabled' : ''}>↓</button>
-          <button class="link" data-action="sc-del" data-id="${esc(sc.id)}" aria-label="Löschen">✕</button></div></div>`).join('')}</div>
-      <button class="btn btn-sm" data-action="sc-add" style="margin-top:10px">+ Shortcut</button></div>
+      <div class="list">${shortcuts().map((sc, i, arr) => `<div class="sc-row" style="--c:${colorOf(sc.a)}">
+        <label class="sc-row-a"><span class="dot"></span><select data-change="sc-a" data-id="${esc(sc.id)}" aria-label="Aktivität">${ACT_OPTS(sc.a)}</select></label>
+        <div class="sc-row-b"><input type="number" min="1" data-change="sc-m" data-id="${esc(sc.id)}" value="${sc.m}" aria-label="Minuten"><span class="muted small">min</span>
+          <span class="spacer"></span>
+          <button class="link" data-action="sc-move" data-id="${esc(sc.id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">${icon('up')}</button>
+          <button class="link" data-action="sc-move" data-id="${esc(sc.id)}" data-dir="1" ${i === arr.length - 1 ? 'disabled' : ''} aria-label="Nach unten">${icon('down')}</button>
+          <button class="link" data-action="sc-del" data-id="${esc(sc.id)}" aria-label="Löschen">${icon('close', 16)}</button></div></div>`).join('')}</div>
+      <button class="btn btn-sm" data-action="sc-add" style="margin-top:10px">${icon('plus', 14)} Shortcut</button></div>
 
     <div class="card" id="sec-quests"><div class="card-head"><h2>Ziele</h2>
       <button class="btn btn-sm btn-primary" data-action="quest-new">${icon('plus', 14)} Neues Ziel</button></div>
@@ -1029,7 +1172,7 @@ function viewSettings() {
         <label class="field"><span>bis</span><select data-change="ch-until">${HOURS(chorusCfg().until)}</select></label>
       </div></div>
 
-    <div class="card"><div class="card-head"><h2>Allgemein</h2></div><div class="form-grid">
+    <div class="card" id="sec-general"><div class="card-head"><h2>Allgemein</h2></div><div class="form-grid">
       <label class="field"><span>Tagesende (Custom day end)</span><select data-change="set-dayend">${[0, 1, 2, 3, 4, 5, 6].map((h) => `<option value="${h}" ${(set.dayEnd || 0) === h ? 'selected' : ''}>${h === 0 ? 'Mitternacht (Standard)' : `${h}:00 Uhr nachts`}</option>`).join('')}</select></label>
       <div class="field"><span>Design</span><div class="seg">${[['dark', 'Dunkel'], ['light', 'Hell']].map(([k, l]) => `<button class="${S.ui.theme === k ? 'active' : ''}" data-action="set-theme" data-theme="${k}">${l}</button>`).join('')}</div></div>
     </div>
@@ -1037,6 +1180,23 @@ function viewSettings() {
         <span><b>Anki-Zeit automatisch loggen</b><br><span class="muted small">Am PC liest Tsuzuku deine Lernzeit aus Anki und loggt sie
           ${set.ankiAuto && set.ankiFrom ? `(seit ${fmtDate(set.ankiFrom)})` : 'ab heute'}. Was du schon von Hand als Anki geloggt hast, wird abgezogen, also zählt nichts doppelt.
           Braucht den PC-Helfer.</span></span></label></div>
+
+    <div class="card" id="sec-inbox"><div class="card-head"><h2>${icon('bolt')} Loggen ohne App</h2><span class="sub">Siri, Widget, Apple Watch, PC</span></div>
+      <p class="muted small" style="margin:0 0 12px">Alles, was eine Datei in <code>inbox/</code> im Daten-Repo ablegt, wird beim nächsten Sync ein normaler Log, auch wenn die App gerade zu ist.
+        Format: <code>{"a":"Immersion","m":20,"md":"…","t":"…","src":"siri"}</code>, Pflicht sind nur <code>a</code> (Aktivität) und <code>m</code> (Minuten).</p>
+      <details class="guide"><summary>iOS-Kurzbefehl einrichten</summary><ol>
+        <li>Eigenen <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-grained Token</a> „Tsuzuku Kurzbefehl“: nur <code>${esc(S.device.repo)}</code>, <b>Contents: Read and write</b>.</li>
+        <li>Kurzbefehle-App → <b>+</b> → <b>„Nach Eingabe fragen“</b> (Zahl, „Wie viele Minuten?“). Für einen 1-Tipp-Log stattdessen eine feste Zahl nehmen.</li>
+        <li><b>„Wörterbuch“</b>: <code>a</code> = Immersion, <code>m</code> = Eingabe (Zahl), <code>t</code> = Aktuelles Datum (Format ISO 8601), <code>src</code> = siri, optional <code>md</code> = Medium.</li>
+        <li><b>„Base64-Codierung“</b> auf das Wörterbuch, Zeilenumbrüche: <i>Keine</i>.</li>
+        <li><b>„Inhalt von URL abrufen“</b>: <code>https://api.github.com/repos/${esc(S.device.owner)}/${esc(S.device.repo)}/contents/inbox/</code> + Aktuelles Datum (Benutzerdefiniert <code>yyyyMMdd-HHmmss</code>) + <code>.json</code>.
+          Methode <b>PUT</b>, Header <code>Authorization</code> = <code>Bearer &lt;Token&gt;</code>, Hauptteil <b>JSON</b>: <code>message</code> = Kurzbefehl, <code>content</code> = Base64-Text.</li>
+        <li>Starten per Siri (Name des Kurzbefehls), Home-Bildschirm-Widget, Apple Watch oder NFC-Automation.</li>
+      </ol></details>
+      <details class="guide" style="margin-top:10px"><summary>Vom PC oder aus eigenen Skripten</summary>
+        <code class="code-block">python tools/log.py Immersion 25 --md "Frieren S1E03"</code>
+        <p class="muted small" style="margin:0">Legt die Datei im Daten-Klon an und pusht sie mit deinem normalen Git-Login. Aus Python: <code>from log import log</code>.</p></details>
+    </div>
 
     <div class="card" id="sec-export"><div class="card-head"><h2>${icon('history')} Export &amp; Backup</h2><span class="sub">${fmtNum(d.live.length)} Logs · ${fmtH(d.tot.total)}${persistent() ? '' : ' · ⚠ Browser-Speicher nicht verfügbar'}</span></div>
       <div class="export-main">
@@ -1353,7 +1513,10 @@ function render() {
   }
   animateCard = '';
   // wherever a ring closes anew, its number counts up with it
-  (entering ? [main] : cards).forEach((el) => el.querySelectorAll('.donut [data-count]').forEach(countRing));
+  (entering ? [main] : cards).forEach((el) => {
+    el.querySelectorAll('.donut [data-count]').forEach(countRing);
+    el.querySelectorAll('[data-countup]').forEach((x) => countNumber(x, +x.dataset.countup, { fmt: fmtH }));
+  });
   if (countUp && v === 'home') { countUp = false; if (!calm()) countTo($('.hero-num')); }
   justSealed = false; // the glow animation plays once
   justLogged = false;
@@ -1361,6 +1524,7 @@ function render() {
   if (td) td.textContent = fmtDate(today(), { weekday: true, year: false });
   if (v === 'stats') drawStats();
   if (v === 'logs') renderLogList();
+  if (v === 'settings') markJump();
   const hs = $('#heatScroll');
   if (hs) {
     const year = S.ui.heatYear || +today().slice(0, 4);
@@ -1383,17 +1547,41 @@ function go(view, anchor) {
   else window.scrollTo({ top: 0 });
 }
 
+/** The sync state for the pill and the settings: kind (colour) and a word or two. */
+function syncState() {
+  const s = sync.status, pend = sync.pending();
+  if (pend && (s.kind === 'ok' || s.kind === 'idle')) return { kind: 'pending', txt: `${pend} offen` };
+  return { kind: s.kind, txt: { local: 'lokal', idle: 'bereit', syncing: 'sync …', ok: 'synchron', offline: 'offline', error: 'Fehler', auth: 'Token?' }[s.kind] };
+}
+
 function renderSyncPill() {
   const pill = $('#syncPill');
   if (!pill || !sync) return;
-  const s = sync.status, pend = sync.pending();
-  let kind = s.kind, txt = { local: 'lokal', idle: 'bereit', syncing: 'sync …', ok: 'synchron', offline: 'offline', error: 'Fehler', auth: 'Token?' }[kind];
-  if (pend && (kind === 'ok' || kind === 'idle')) { kind = 'pending'; txt = `${pend} offen`; }
+  const { kind, txt } = syncState();
   pill.dataset.kind = kind;
   pill.querySelector('.txt').textContent = txt;
   pill.title = syncText();
   const st = $('#syncText');
   if (st) st.textContent = syncText();
+  const dot = $('#syncDot');
+  if (dot) dot.dataset.kind = kind;
+}
+
+/** Settings: the jump bar marks the section being read (the last one once the page ends). */
+let jumpRaf = 0;
+function markJump() {
+  jumpRaf = 0;
+  const bar = $('.jump');
+  if (!bar) return;
+  const line = bar.getBoundingClientRect().bottom + 40; // a section counts once its head is just under the bar
+  const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  let cur = SETTINGS_SECTIONS[0][0];
+  for (const [id] of SETTINGS_SECTIONS) if (end || ($(`#sec-${id}`)?.getBoundingClientRect().top ?? Infinity) <= line) cur = id;
+  bar.querySelectorAll('.chip').forEach((c) => {
+    const on = c.dataset.anchor === cur;
+    if (on && !c.classList.contains('on')) bar.scrollTo({ left: c.offsetLeft - 14, behavior: calm() ? 'auto' : 'smooth' });
+    c.classList.toggle('on', on);
+  });
 }
 
 function applyTheme() {
@@ -1443,8 +1631,16 @@ async function onAction(el) {
       animateCard = 'stats';
       return render();
     case 'goto-settings': return go('settings', el.dataset.anchor);
-    case 'clear-day': S.ui.logDay = ''; return render();
-    case 'more-logs': S.ui.logLimit += 300; return renderLogList();
+    case 'jump': return $(`#sec-${el.dataset.anchor}`)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' });
+    case 'clear-day': Object.assign(S.ui, { logDay: '', logOpen: null, logWeeks: LOG_WEEKS }); return render();
+    case 'more-logs': S.ui.logWeeks += LOG_WEEKS; return renderLogList();
+    case 'log-act': Object.assign(S.ui, { logA: el.dataset.a, logOpen: null, logWeeks: LOG_WEEKS }); return render();
+    case 'log-day': {
+      const open = new Set(S.ui.logOpenNow), day = el.dataset.day;
+      if (!open.delete(day)) open.add(day);
+      S.ui.logOpen = open;
+      return renderLogList();
+    }
     case 'theme': S.ui.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; applyTheme(); saveUI(); return render();
     case 'set-theme': S.ui.theme = el.dataset.theme; applyTheme(); saveUI(); return render();
     case 'quest-suggest':
@@ -1533,9 +1729,7 @@ function bindEvents() {
     if (el && !el.disabled) { onAction(el); return; }
     const day = e.target.closest('[data-day]');
     if (day && !day.classList.contains('hm-future')) {
-      S.ui.logDay = day.dataset.day;
-      S.ui.logQ = '';
-      S.ui.logA = '';
+      Object.assign(S.ui, { logDay: day.dataset.day, logQ: '', logA: '', logOpen: null, logWeeks: LOG_WEEKS });
       go('logs');
     }
   });
@@ -1543,7 +1737,6 @@ function bindEvents() {
   document.addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'importFile' && el.files[0]) { importBackup(el.files[0]); el.value = ''; return; }
-    if (el.id === 'logA') { S.ui.logA = el.value; S.ui.logLimit = 150; renderLogList(); return; }
     const key = el.dataset.change, id = el.dataset.id;
     if (!key) return;
     if (key === 'sc-a') setMeta(upsertItem('shortcuts', { id, a: el.value }), 'Shortcut');
@@ -1561,7 +1754,7 @@ function bindEvents() {
   });
 
   document.addEventListener('input', (e) => {
-    if (e.target.id === 'logQ') { S.ui.logQ = e.target.value; S.ui.logLimit = 150; renderLogList(); }
+    if (e.target.id === 'logQ') { Object.assign(S.ui, { logQ: e.target.value, logOpen: null, logWeeks: LOG_WEEKS }); renderLogList(); }
   });
 
   document.addEventListener('focusout', () => {
@@ -1589,7 +1782,17 @@ function bindEvents() {
   addEventListener('offline', () => sync.setStatus('offline'));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { sync.run(); render(); pcRefresh(); } });
   let rt;
-  addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.ui.view === 'stats') drawStats(); }, 150); });
+  const topH = () => document.documentElement.style.setProperty('--topbar-h', `${$('.topbar').offsetHeight}px`);
+  topH();
+  addEventListener('resize', () => {
+    clearTimeout(rt);
+    rt = setTimeout(() => {
+      topH();
+      if (S.ui.view === 'stats') drawStats();
+      if (S.ui.view === 'home' && wide() !== homeWide) render(); // the home page has its own layout on a wide screen
+    }, 150);
+  });
+  addEventListener('scroll', () => { if (S.ui.view === 'settings' && !jumpRaf) jumpRaf = requestAnimationFrame(markJump); }, { passive: true });
 
   setInterval(() => {
     const el = $('#timerClock');
