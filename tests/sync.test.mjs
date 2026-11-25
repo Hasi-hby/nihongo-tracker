@@ -268,3 +268,23 @@ test('the PC uploads newer Anki picks as picks.json, other devices take them ove
   assert.equal(got.length, 5);
   assert.ok(!fake.calls.some((c) => c.startsWith('P PUT contents/picks.json')), 'only the PC writes picks.json');
 });
+
+test('a GitHub rate limit is reported as a short wait, not as a token without rights', async () => {
+  new FakeGitHub();
+  const a = device('A');
+  const limited = [
+    [403, { 'Retry-After': '60' }, { message: 'You have exceeded a secondary rate limit.' }],
+    [403, { 'x-ratelimit-remaining': '0' }, { message: 'API rate limit exceeded for user.' }],
+    [403, {}, { message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' }],
+    [429, {}, {}],
+  ];
+  for (const [status, headers, body] of limited) {
+    globalThis.fetch = async () => new Response(JSON.stringify(body), { status, headers });
+    await a.sync.run();
+    assert.equal(a.sync.status.kind, 'error', `${status} ${JSON.stringify(headers)}`);
+    assert.match(a.sync.status.detail, /Limit/);
+  }
+  globalThis.fetch = async () => new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), { status: 403 });
+  await a.sync.run();
+  assert.equal(a.sync.status.kind, 'auth');
+});

@@ -53,12 +53,14 @@
 <script>
   // Safety net: if the app does not start (e.g. half-updated files right after a deploy),
   // clear the offline cache once and reload; if that does not help, offer a button.
+  // Offline the cache is all there is, so then it only reloads once and keeps the cache.
   (function () {
     function heal() {
       if (window.__booted) return;
       var main = document.getElementById('main');
       if (!sessionStorage.getItem('nh-heal')) {
         sessionStorage.setItem('nh-heal', '1');
+        if (navigator.onLine === false) { location.reload(); return; }
         var regs = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations() : Promise.resolve([]);
         regs.then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); })
           .then(function () { return window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : null; })

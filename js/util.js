@@ -108,5 +108,11 @@ export function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
 
+/**
+ * The log of a timer run: the same id on every device that stops this run, so a second stop
+ * on a device that has not synced yet replaces the first log instead of adding another one.
+ */
+export const timerLogId = (tm) => (tm?.begin ? `tm-${tm.begin}` : uid());
+
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

@@ -120,8 +120,12 @@ export class Sync {
       throw new SyncError('offline', 'Keine Verbindung');
     }
     if (res.status === 401) throw new SyncError('auth', 'Token ungültig oder abgelaufen');
-    if (res.status === 403) {
-      if (res.headers.get('x-ratelimit-remaining') === '0') throw new SyncError('error', 'GitHub-Limit erreicht, gleich nochmal');
+    if (res.status === 403 || res.status === 429) {
+      // the hourly limit, and the secondary limit for many requests in a row (Retry-After, or only
+      // the message says so): wait and retry, the token itself is fine
+      const { message = '' } = await res.clone().json().catch(() => ({}));
+      if (res.status === 429 || res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after')
+        || /rate limit/i.test(message)) throw new SyncError('error', 'GitHub-Limit erreicht, gleich nochmal');
       throw new SyncError('auth', 'Token hat keine Schreibrechte für das Repo');
     }
     return res;

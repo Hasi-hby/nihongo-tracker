@@ -11,7 +11,7 @@ import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.8.1';
 import { ankiAutoLogs } from './anki.js?v=2.8.1';
 import {
   addDays, dayOf, diffDays, eachDay, esc, fmtClock, fmtDate, fmtH, fmtMin, fmtMinShort, fmtNum, MONTHS, MONTHS_SHORT, pad, parseDuration,
-  startOfWeek, todayStr, uid,
+  startOfWeek, timerLogId, todayStr, uid,
 } from './util.js?v=2.8.1';
 
 const VERSION = '2.8.1';
@@ -150,9 +150,9 @@ async function saveLogs(list, desc) {
   sync.schedule();
 }
 
-async function addLog({ a, m, d, t, n, md, src = 'manual' }) {
+async function addLog({ id, a, m, d, t, n, md, src = 'manual' }) {
   const before = D();
-  const l = { id: uid(), d: d || today(), t: t || Date.now(), a, m, n, md, src };
+  const l = { id: id || uid(), d: d || today(), t: t || Date.now(), a, m, n, md, src };
   await saveLog(l, { desc: `+${fmtMin(m)} ${a}` });
   const after = D();
   justSealed = !before.sealed && after.sealed;
@@ -231,7 +231,9 @@ async function timerAction(kind) {
   if (kind === 'discard') return setTimer({ state: 'idle' }, 'Timer verworfen');
   if (kind === 'stop') {
     const ms = timerElapsed(tm), mins = Math.round(ms / 60000);
-    const entry = { a: tm.a, m: mins, d: dayOf(tm.begin || Date.now(), settings().dayEnd || 0), t: tm.begin, md: tm.md, src: 'timer' };
+    const entry = {
+      id: timerLogId(tm), a: tm.a, m: mins, d: dayOf(tm.begin || Date.now(), settings().dayEnd || 0), t: tm.begin, md: tm.md, src: 'timer',
+    };
     if (mins > TIMER_WARN_MIN) {
       // paused until confirmed: cancelling the dialog loses nothing
       if (tm.state === 'running') await setTimer({ ...tm, state: 'paused', acc: ms, start: null }, 'Timer pausiert');
@@ -419,8 +421,9 @@ function chorusBlock(d) {
       <div class="bar"><i style="width:${pct(done / need)}%"></i></div>
       <div class="line-top"><span class="num">${fmtMin(done)} / ${fmtMin(need)}</span>${logBtn}</div></div>`;
   }
-  // open
-  const hour = new Date().getHours();
+  // open; with a custom day end the hours after midnight still belong to the evening before
+  let hour = new Date().getHours();
+  if (hour < (settings().dayEnd || 0)) hour += 24;
   let hint = `ab ${cc.from} Uhr · ${serie}`, cls = '';
   if (hour >= cc.from && hour < cc.until) { hint = `Jetzt ist Chorus-Zeit, ${fmtMin(need)} genügen`; cls = 'now'; }
   else if (hour >= cc.until) {
@@ -1145,7 +1148,7 @@ function openLogModal(id = null, preset = {}) {
       render();
       toast('Log gespeichert');
     } else {
-      await addLog({ ...fields, src: preset.src || 'manual' });
+      await addLog({ ...fields, id: preset.id, src: preset.src || 'manual' });
       await preset.onSaved?.();
     }
   };

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canonLog, cmp, defaultMeta, mergeLists, mergeMeta, renameActivity, serializeLogs } from '../js/merge.js';
+import { timerLogId } from '../js/util.js';
 
 const log = (id, u, extra = {}) => ({ id, d: '2026-10-18', t: 1000 + u, a: 'Anki', m: 15, src: 'manual', u, ...extra });
 
@@ -95,4 +96,20 @@ test('merging into a hidden activity brings it back', () => {
   assert.equal(r.merged, true);
   assert.equal(act(r.meta, 'Anki').x, 0);
   assert.equal(act(r.meta, 'Output').x, 1);
+});
+
+test('one timer run stopped on two devices before they synced ends as one log', () => {
+  const tm = { state: 'running', a: 'Immersion', begin: 1792345678901, start: 1792345678901, acc: 0 };
+  assert.equal(timerLogId(tm), 'tm-1792345678901');
+  // the PC stopped after 40 min; the phone, still showing the old timer, a moment later after 41
+  const pc = canonLog({ id: timerLogId(tm), d: '2026-11-25', t: tm.begin, a: 'Immersion', m: 40, src: 'timer', u: 1792348078901 });
+  const phone = canonLog({ id: timerLogId({ ...tm }), d: '2026-11-25', t: tm.begin, a: 'Immersion', m: 41, src: 'timer', u: 1792348138901 });
+  const r = mergeLists([pc], [phone]);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].m, 41, 'the later stop wins like any other edit');
+});
+
+test('a timer without a start time still gets an id of its own', () => {
+  const a = timerLogId({ state: 'running' }), b = timerLogId(null);
+  assert.ok(a && b && a !== b && !a.startsWith('tm-'));
 });
