@@ -1,20 +1,20 @@
-import { allLogs, getKV, openStore, persistent, putLogs, setKV } from './store.js?v=2.9.0';
-import { canonLog, defaultMeta, mergeLists, mergeMeta, renameActivity } from './merge.js?v=2.9.0';
-import { Sync } from './sync.js?v=2.9.0';
-import { parseInbox } from './inbox.js?v=2.9.0';
-import * as St from './stats.js?v=2.9.0';
-import * as Ch from './charts.js?v=2.9.0';
-import { buildExport } from './export.js?v=2.9.0';
-import { zip } from './zip.js?v=2.9.0';
-import { ankiTimePC, markSeenPC, PC, PC_ACTIONS, PC_REPORT, pcAvailable, refreshPC, runPC } from './pc.js?v=2.9.0';
-import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.9.0';
-import { ankiAutoLogs } from './anki.js?v=2.9.0';
+import { allLogs, getKV, openStore, persistent, putLogs, setKV } from './store.js?v=2.9.1';
+import { canonLog, defaultMeta, mergeLists, mergeMeta, renameActivity } from './merge.js?v=2.9.1';
+import { Sync } from './sync.js?v=2.9.1';
+import { parseInbox } from './inbox.js?v=2.9.1';
+import * as St from './stats.js?v=2.9.1';
+import * as Ch from './charts.js?v=2.9.1';
+import { buildExport } from './export.js?v=2.9.1';
+import { zip } from './zip.js?v=2.9.1';
+import { ankiTimePC, markSeenPC, PC, PC_ACTIONS, PC_REPORT, pcAvailable, refreshPC, runPC } from './pc.js?v=2.9.1';
+import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.9.1';
+import { ankiAutoLogs } from './anki.js?v=2.9.1';
 import {
   addDays, addMonths, dayOf, diffDays, eachDay, esc, fmtClock, fmtDate, fmtH, fmtMin, fmtMinShort, fmtNum, MONTHS, MONTHS_SHORT, pad, parseDuration,
   startOfWeek, timerLogId, todayStr, uid, weekday,
-} from './util.js?v=2.9.0';
+} from './util.js?v=2.9.1';
 
-const VERSION = '2.9.0';
+const VERSION = '2.9.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 // activity colours that read well on the dark background
 const PALETTE = ['#3ee6b5', '#7aa2ff', '#ffd27a', '#ff9ec4', '#b9a6ff', '#7fd1c7', '#e9a23b', '#ff8a6b', '#8fd3ff', '#c5e478'];
@@ -48,7 +48,9 @@ let countUp = true; // the streak counts up once per app start
 let animateCard = ''; // cards whose content was just switched (Heute/Woche, statistics period) build up anew
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wide = () => matchMedia('(min-width: 860px)').matches; // the desktop layout: tabs on top, no bottom bar
-let homeWide = false; // the layout the home page was last drawn in
+const big = () => matchMedia('(min-width: 1280px)').matches; // a big screen: home and statistics in two columns
+const tier = () => (big() ? 2 : wide() ? 1 : 0);
+let drawnTier = -1; // the layout the page was last drawn in (home and statistics differ per tier)
 
 function guessDevice() {
   const ua = navigator.userAgent;
@@ -789,15 +791,25 @@ function nowCard() {
 }
 
 function viewHome() {
-  const d = D();
-  homeWide = wide();
+  const d = D(), t = tier();
   const recent = [...d.live].sort((a, b) => b.t - a.t).slice(0, 6);
   const welcome = !S.device.token && !d.live.length ? `<div class="card"><div class="card-head"><h2>Willkommen</h2></div>
       <p style="margin:0 0 12px">Verbinde dieses Gerät mit deinem privaten Daten-Repo, dann lädt dein kompletter Verlauf.</p>
       <button class="btn btn-primary" data-action="goto-settings" data-anchor="sync">Gerät verbinden</button></div>` : '';
   const recentCard = `<div class="card"><div class="card-head"><h2>${icon('history')} Letzte Aktivität</h2><button class="btn btn-sm btn-ghost" data-view="logs">Alle Logs →</button></div>
       <div class="list">${recent.length ? recent.map((l) => logItem(l)).join('') : '<p class="muted">Noch keine Logs.</p>'}</div></div>`;
-  if (homeWide) {
+  if (t === 2) {
+    // a big screen: the same head, then what to do next on the left and where today stands on the right
+    return `<div class="grid">
+      <div class="home-head">${heroBlock(d, { progress: false })}${shortcutsCard({ big: true })}</div>
+      ${statStrip(d)}
+      <div class="cols-side">
+        <div class="col">${nowCard()}${weekRecapCard(d)}${welcome}${ankiCard()}${heatCard(d)}</div>
+        <div class="col">${goalsPanel(d, { glass: true })}${timerCard()}${todayCard(d)}${recentCard}</div>
+      </div>
+    </div>`;
+  }
+  if (t === 1) {
     // the streak next to big shortcut tiles, the day's numbers in one strip below
     return `<div class="grid">
       <div class="home-head">${heroBlock(d, { progress: false })}${shortcutsCard({ big: true })}</div>
@@ -923,6 +935,13 @@ function viewStats() {
     : p === 'all' ? `seit ${fmtDate(d.firstDay)}${SEP}${fmtNum(agg.count)} Logs` : `${fmtNum(agg.count)} Logs`;
   const share = (a) => Math.round((agg.by[a.name] / agg.total) * 100);
   const mini = (label, value, sub) => `<div><span>${label}</span><b class="num">${value}</b><small>${sub}</small></div>`;
+  const history = `<div class="card" data-swap="stats"><div class="card-head"><h2>Verlauf</h2><span class="sub">Stunden pro ${p === 'week' || p === 'month' ? 'Tag' : 'Monat'} · Linie: kumuliert (rechte Achse)
+        · gestrichelt: Ø 30 Tage${p === 'week' || p === 'month' ? '' : ', auf den Monat gerechnet'}</span></div>
+      <div class="scroll-x" id="barsBox" data-range="1"></div>${trendNote(d)}</div>`;
+  const actList = `<div class="card" data-swap="stats"><div class="card-head"><h2>Aktivitäten</h2></div><div class="list">
+      ${list.map((a) => `<div class="item"><span class="dot" style="background:${a.color}"></span><div class="what"><b>${esc(a.name)}</b>
+        <div class="note">${fmtNum(counts[a.name] || 0)} Logs · Ø ${fmtMin(agg.by[a.name] / (counts[a.name] || 1))} pro Log</div></div>
+        <div class="right num">${fmtH(agg.by[a.name])}</div></div>`).join('') || '<p class="muted">Keine Logs.</p>'}</div></div>`;
   return `<div class="grid">
     <div class="stats-top" data-swap="stats">
       <div class="stats-nav">
@@ -948,17 +967,11 @@ function viewStats() {
         </div>
       </div>
     </div>
-    ${hoursCard(d, range)}
-    <div class="card" data-swap="stats"><div class="card-head"><h2>Verlauf</h2><span class="sub">Stunden pro ${p === 'week' || p === 'month' ? 'Tag' : 'Monat'} · Linie: kumuliert (rechte Achse)
-        · gestrichelt: Ø 30 Tage${p === 'week' || p === 'month' ? '' : ', auf den Monat gerechnet'}</span></div>
-      <div class="scroll-x" id="barsBox" data-range="1"></div>${trendNote(d)}</div>
-    <div class="card" data-swap="stats"><div class="card-head"><h2>Aktivitäten</h2></div><div class="list">
-      ${list.map((a) => `<div class="item"><span class="dot" style="background:${a.color}"></span><div class="what"><b>${esc(a.name)}</b>
-        <div class="note">${fmtNum(counts[a.name] || 0)} Logs · Ø ${fmtMin(agg.by[a.name] / (counts[a.name] || 1))} pro Log</div></div>
-        <div class="right num">${fmtH(agg.by[a.name])}</div></div>`).join('') || '<p class="muted">Keine Logs.</p>'}</div></div>
-    ${sharesCard(d)}
-    ${milestonesCard(d)}
-    ${chorusCard(d)}
+    ${tier() === 2
+    // a big screen: the wide charts on the left, the narrow lists on the right
+    ? `<div class="cols-side"><div class="col">${history}${sharesCard(d)}${chorusCard(d)}</div>
+        <div class="col">${hoursCard(d, range)}${actList}${milestonesCard(d)}</div></div>`
+    : `${hoursCard(d, range)}${history}${actList}${sharesCard(d)}${milestonesCard(d)}${chorusCard(d)}`}
   </div>`;
 }
 
@@ -1129,6 +1142,7 @@ function viewSettings() {
   return `<div class="grid">
     <nav class="chips jump" aria-label="Abschnitte">${SETTINGS_SECTIONS.map(([id, label], i) => `<button class="chip ${i ? '' : 'on'}"
       data-action="jump" data-anchor="${id}">${label}</button>`).join('')}</nav>
+    <div class="cols-xl"><div class="col">
     ${syncCard()}
 
     <div class="card" id="sec-shortcuts"><div class="card-head"><h2>${icon('bolt')} Shortcuts</h2><span class="sub">Standard-Dauer pro Shortcut · Tasten 1–9</span></div>
@@ -1160,6 +1174,7 @@ function viewSettings() {
         <label class="field"><span>Neue Aktivität</span><input type="text" id="newActName" placeholder="z. B. Lesen"></label>
         <label class="field"><span>Farbe</span><input type="color" id="newActColor" value="#5b7e91"></label>
         <button class="btn" data-action="act-add">Hinzufügen</button></div></div>
+    </div><div class="col">
 
     <div class="card" id="sec-chorus"><div class="card-head"><h2>${icon('wave')} Chorus-Pflicht</h2><span class="sub">täglich, verpasst = Nachholtag mit doppelter Zeit</span></div>
       <label class="toggle"><input type="checkbox" data-change="ch-on" ${chorusCfg().on ? 'checked' : ''}>
@@ -1219,6 +1234,7 @@ function viewSettings() {
         <span class="spacer"></span>
         <label class="btn btn-sm">Backup einspielen<input type="file" id="importFile" accept=".json,application/json" hidden></label></div>
       <p class="muted small">Unabhängig von dieser App liegen deine Daten als lesbare Dateien im privaten Repo <code>${esc(S.device.owner)}/${esc(S.device.repo)}</code> (mit kompletter Versionshistorie), am PC zusätzlich im Klon <code>Desktop\\nihongo-tracker-data</code> und in wöchentlichen ZIP-Backups. Einspielen führt zusammen und überschreibt nichts Neueres.</p></div>
+    </div></div>
 
     <p class="muted small" style="text-align:center">Tsuzuku 続く ${VERSION} · ${esc(S.device.name)}</p>
   </div>`;
@@ -1500,6 +1516,7 @@ function render() {
   const v = VIEWS[S.ui.view] ? S.ui.view : 'home';
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   const main = $('#main');
+  drawnTier = tier();
   main.innerHTML = VIEWS[v]();
   const entering = animateView && !calm();
   main.classList.toggle('view-enter', entering);
@@ -1572,7 +1589,7 @@ let jumpRaf = 0;
 function markJump() {
   jumpRaf = 0;
   const bar = $('.jump');
-  if (!bar) return;
+  if (!bar || !bar.offsetParent) return; // hidden on a big screen, where both columns show at once
   const line = bar.getBoundingClientRect().bottom + 40; // a section counts once its head is just under the bar
   const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
   let cur = SETTINGS_SECTIONS[0][0];
@@ -1788,8 +1805,9 @@ function bindEvents() {
     clearTimeout(rt);
     rt = setTimeout(() => {
       topH();
-      if (S.ui.view === 'stats') drawStats();
-      if (S.ui.view === 'home' && wide() !== homeWide) render(); // the home page has its own layout on a wide screen
+      // home and statistics have their own layout per screen width; render() redraws the charts too
+      if (['home', 'stats'].includes(S.ui.view) && tier() !== drawnTier) render();
+      else if (S.ui.view === 'stats') drawStats();
     }, 150);
   });
   addEventListener('scroll', () => { if (S.ui.view === 'settings' && !jumpRaf) jumpRaf = requestAnimationFrame(markJump); }, { passive: true });

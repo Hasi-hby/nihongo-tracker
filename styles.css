@@ -103,10 +103,12 @@ h3 { font-size: 0.9rem; margin-bottom: 10px; }
 .ic { flex: none; }
 
 /* ---- Top bar + navigation ---- */
+/* the page width and its side gutter; the top bar's edges line up with the content's */
+:root { --page: 1100px; --gutter: 18px; }
 .topbar {
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: 18px;
-  padding: calc(10px + env(safe-area-inset-top)) 18px 10px;
+  padding: calc(10px + env(safe-area-inset-top)) max(var(--gutter), calc((100% - var(--page)) / 2 + var(--gutter))) 10px;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -173,11 +175,20 @@ h3 { font-size: 0.9rem; margin-bottom: 10px; }
 @media (min-width: 860px) and (max-width: 1040px) { .top-date { display: none; } }
 
 /* ---- Layout ---- */
-main { max-width: 1100px; margin: 0 auto; padding: 8px 18px 18px; outline: none; }
+main { max-width: var(--page); margin: 0 auto; padding: 8px var(--gutter) 18px; outline: none; }
 /* minmax(0, 1fr): long names must shrink instead of widening the page */
 .grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .cols-2 { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 860px) { .cols-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+/* two columns on a big screen (main + side, or two equal); below that they simply stack */
+.cols-side, .cols-xl { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.col { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1280px) {
+  :root { --page: 1600px; --gutter: 32px; }
+  main { padding-top: 12px; }
+  .cols-side { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 16px; }
+  .cols-xl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+}
 /* glass: a barely lighter surface with a light edge on top */
 .card { background: var(--glass); border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow); border-radius: 16px; padding: 16px; min-width: 0; }
 .card.plain { background: none; border: 0; box-shadow: none; padding: 6px 2px 0; }
@@ -365,6 +376,8 @@ input[type="color"] { width: 38px; height: 34px; padding: 0; border: 1px solid v
 /* ---- Settings: jump bar, the sync line, two-line shortcut rows ---- */
 .jump { position: sticky; top: var(--topbar-h, 54px); z-index: 10; padding-top: 2px; padding-bottom: 10px; margin-bottom: -6px; background: linear-gradient(var(--bg) 78%, transparent); }
 [id^="sec-"] { scroll-margin-top: calc(var(--topbar-h, 54px) + 58px); }
+/* a big screen shows the settings in two columns, nearly all at once; the jump bar would only point up */
+@media (min-width: 1280px) { .chips.jump { display: none; } [id^="sec-"] { scroll-margin-top: calc(var(--topbar-h, 54px) + 14px); } }
 .sync-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sync-head .sub { margin-left: auto; color: var(--muted); font-size: 0.78rem; }
 .sync-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
@@ -565,6 +578,8 @@ input[type="color"] { width: 38px; height: 34px; padding: 0; border: 1px solid v
   .stats-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); column-gap: 36px; }
   .stats-nav { grid-column: 1 / -1; }
 }
+/* a big screen: the mix and the small numbers sit right above the side column */
+@media (min-width: 1280px) { .stats-top { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); column-gap: 16px; } }
 .hours { display: flex; align-items: flex-end; gap: 2px; height: 84px; }
 .hours i { flex: 1; min-height: 2px; border-radius: 3px 3px 1px 1px; background: linear-gradient(to top, var(--bar-fade), color-mix(in srgb, var(--mint) 65%, transparent)); }
 .hours i.peak { background: linear-gradient(to top, var(--bar-fade), var(--mint) 60%, var(--mint-hi)); box-shadow: 0 0 12px var(--best-glow); }
@@ -643,6 +658,8 @@ input[type="color"] { width: 38px; height: 34px; padding: 0; border: 1px solid v
 .lline-what > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lline-what small { display: block; color: var(--muted); font-size: 0.76rem; white-space: normal; }
 @media (max-width: 420px) { .drow-logs { padding-left: 0; } }
+/* a big screen: two weeks side by side, read left to right like a calendar */
+@media (min-width: 1280px) { #logList > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
 
 /* ---- Modal / bottom sheet ---- */
 dialog {
