@@ -9,8 +9,8 @@
 // a request is in flight are never lost. Inbox files are merged into the logs on pull and
 // deleted only after the year files holding them were pushed.
 
-import { mergeLists, mergeMeta, serializeLogs, serializeMeta } from './merge.js?v=2.9.1';
-import { getKV, setKV } from './store.js?v=2.9.1';
+import { mergeLists, mergeMeta, serializeLogs, serializeMeta } from './merge.js?v=2.9.2';
+import { getKV, setKV } from './store.js?v=2.9.2';
 
 const API = 'https://api.github.com';
 
@@ -276,7 +276,12 @@ export class Sync {
     const body = { message: `${this.cfg.device || 'Gerät'}: ${what}`, content: b64(text) };
     if (sha) body.sha = sha;
     const res = await this.req(`/contents/${path}`, { method: 'PUT', body });
-    if (res.status === 409 || res.status === 422) throw new SyncError('conflict', 'Konflikt');
+    if (res.status === 409 || res.status === 422) {
+      // our sha for this file is stale; a known folder sha would skip the listing that brings the
+      // new one (a stored state once paired the folder's new sha with a year file's old one)
+      if (path.startsWith('logs/')) this.state.logsTree = null;
+      throw new SyncError('conflict', 'Konflikt');
+    }
     if (!res.ok) throw new SyncError('error', `Speichern fehlgeschlagen (${res.status})`);
     return (await res.json()).content.sha;
   }

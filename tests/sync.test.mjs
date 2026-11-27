@@ -226,6 +226,29 @@ test('a push conflict pulls, merges both sides and retries', async () => {
   assert.deepEqual([...a.logs.keys()].sort(), ['la', 'lb']);
 });
 
+test('a stored year sha older than the stored folder sha heals with one conflict, not three', async () => {
+  const fake = new FakeGitHub();
+  const a = device('A'), b = device('B');
+  const mk = (id) => canonLog({ id, d: '2026-11-27', t: T, a: 'Anki', m: 5, u: T });
+  a.logs.set('l1', mk('l1'));
+  a.sync.markYear('2026');
+  await a.sync.run();
+  await b.sync.run();
+  b.logs.set('l2', mk('l2'));
+  b.sync.markYear('2026');
+  await b.sync.run();
+  // the PC's stored state on 2026-11-27: the logs folder's new sha, but the year file's sha from before
+  a.sync.state.logsTree = fake.list('').find((i) => i.path === 'logs').sha;
+  a.logs.set('l3', mk('l3'));
+  a.sync.markYear('2026');
+  fake.calls = [];
+  await a.sync.run();
+  assert.equal(a.sync.status.kind, 'ok', a.sync.status.detail);
+  assert.equal(fake.calls.filter((c) => c === 'A PUT contents/logs/2026.json').length, 2, 'conflict, then retry');
+  assert.deepEqual(yearIds(fake), ['l1', 'l2', 'l3']);
+  assert.deepEqual([...a.logs.keys()].sort(), ['l1', 'l2', 'l3']);
+});
+
 test('the PC uploads newer Anki picks as picks.json, other devices take them over once', async () => {
   const fake = new FakeGitHub();
   const pc = device('PC'), phone = device('P');
