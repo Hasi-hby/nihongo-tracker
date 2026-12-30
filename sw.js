@@ -6,13 +6,13 @@
 // everything stays network first, so edits show up without a version bump.
 // GitHub API calls are never touched.
 
-const VERSION = '2.9.2';
+const VERSION = '2.10.0';
 const CACHE = `tsuzuku-${VERSION}`;
 const V = `?v=${VERSION}`;
 const DEV = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', `styles.css${V}`,
-  ...['app', 'store', 'merge', 'sync', 'inbox', 'stats', 'charts', 'export', 'zip', 'util', 'pc', 'now', 'anki'].map((f) => `js/${f}.js${V}`),
+  ...['app', 'store', 'merge', 'sync', 'inbox', 'stats', 'charts', 'export', 'zip', 'util', 'pc', 'now', 'anki', 'grind'].map((f) => `js/${f}.js${V}`),
   'fonts/sora.woff2',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];

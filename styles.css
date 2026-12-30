@@ -427,6 +427,46 @@ input[type="color"] { width: 38px; height: 34px; padding: 0; border: 1px solid v
 .qhist i.near { background: color-mix(in srgb, var(--mint) 35%, transparent); border-color: color-mix(in srgb, var(--mint) 45%, transparent); }
 
 /* ---- Jetzt 5 Minuten: one prepared thing, a swap per excuse ---- */
+/* ---- Grind week: today's ten hours in blocks, the next episodes, the week ---- */
+.grind { position: relative; isolation: isolate; overflow: hidden; padding: 20px; }
+.grind::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none; left: -110px; top: -90px; width: 520px; height: 400px;
+  background: radial-gradient(closest-side, var(--glow), transparent);
+}
+.grind-num { font-size: clamp(42px, 12.5vw, 84px); font-weight: 250; line-height: 1.05; letter-spacing: -0.03em; white-space: nowrap; font-variant-numeric: normal; color: var(--mint-hi); text-shadow: var(--num-glow); }
+.grind.done .grind-num { text-shadow: var(--num-glow-done); }
+.grind-sub { margin-top: 6px; color: var(--text-2); }
+.grind-sub b { font-weight: 600; color: var(--text); }
+.grind-blocks { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; margin: 24px 0 22px; }
+.grind-blocks i { height: 26px; border-radius: 7px; background: linear-gradient(90deg, var(--mint) var(--f), var(--line) var(--f)); }
+.grind-blocks i[style="--f:0%"] { background: var(--line); }
+.grind-blocks i[style*="100%"] { background: linear-gradient(135deg, var(--mint), var(--mint-hi)); box-shadow: 0 0 14px -3px var(--best-glow); }
+@media (min-width: 860px) { .grind-blocks { gap: 8px; } .grind-blocks i { height: 34px; } }
+.grind-acts .btn { min-height: 46px; padding: 0 20px; }
+.grind-acts > .small { margin-left: 4px; }
+.grind-picks { display: grid; gap: 4px; }
+.grind-pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 8px; margin: 0 -8px; border-radius: 12px; color: var(--text); text-decoration: none; transition: background-color 0.15s; }
+.grind-play { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--mint-soft); color: var(--mint); }
+.grind-pick-what { display: grid; min-width: 0; }
+.grind-pick-what b, .grind-pick-what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grind-pick-what b { font-weight: 500; }
+.grind-pick-what small { color: var(--muted); font-size: 0.78rem; }
+.grind-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.gday { display: grid; gap: 5px; justify-items: center; padding: 0; background: none; border: 0; font-size: 0.74rem; color: var(--muted); }
+.gday:disabled { cursor: default; opacity: 0.55; }
+.gday-m { height: 1.2em; line-height: 1.2; color: var(--mint); }
+.gday-track { position: relative; width: 100%; max-width: 40px; height: 84px; border-radius: 8px; background: var(--line); overflow: hidden; }
+.gday-track i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, color-mix(in srgb, var(--mint) 45%, var(--bg)), var(--mint)); }
+.gday.now .gday-d { color: var(--mint); font-weight: 600; }
+.gday-t { color: var(--text-2); }
+.grind-teaser { display: grid; gap: 4px; width: 100%; text-align: left; }
+.grind-teaser-top { display: flex; align-items: center; gap: 8px; }
+.grind-teaser-top b { font-weight: 600; }
+.grind-teaser-top .num { margin-left: auto; font-size: 0.86rem; color: var(--text-2); }
+.grind-teaser-top .ic { color: var(--muted); }
+.grind-teaser.done .num { color: var(--mint); }
+@media (hover: hover) { .grind-pick:hover { background: var(--mint-soft); } }
+
 .now-card { display: grid; gap: 12px; }
 .now-card .card-head { margin-bottom: 0; }
 .now-pick { display: grid; gap: 3px; min-width: 0; }

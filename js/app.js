@@ -1,20 +1,21 @@
-import { allLogs, getKV, openStore, persistent, putLogs, setKV } from './store.js?v=2.9.2';
-import { canonLog, defaultMeta, mergeLists, mergeMeta, renameActivity } from './merge.js?v=2.9.2';
-import { Sync } from './sync.js?v=2.9.2';
-import { parseInbox } from './inbox.js?v=2.9.2';
-import * as St from './stats.js?v=2.9.2';
-import * as Ch from './charts.js?v=2.9.2';
-import { buildExport } from './export.js?v=2.9.2';
-import { zip } from './zip.js?v=2.9.2';
-import { ankiTimePC, markSeenPC, PC, PC_ACTIONS, PC_REPORT, pcAvailable, refreshPC, runPC } from './pc.js?v=2.9.2';
-import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.9.2';
-import { ankiAutoLogs } from './anki.js?v=2.9.2';
+import { allLogs, getKV, openStore, persistent, putLogs, setKV } from './store.js?v=2.10.0';
+import { canonLog, defaultMeta, mergeLists, mergeMeta, renameActivity } from './merge.js?v=2.10.0';
+import { Sync } from './sync.js?v=2.10.0';
+import { parseInbox } from './inbox.js?v=2.10.0';
+import * as St from './stats.js?v=2.10.0';
+import * as Ch from './charts.js?v=2.10.0';
+import { buildExport } from './export.js?v=2.10.0';
+import { zip } from './zip.js?v=2.10.0';
+import { ankiTimePC, markSeenPC, PC, PC_ACTIONS, PC_REPORT, pcAvailable, refreshPC, runPC } from './pc.js?v=2.10.0';
+import { choosePick, NOW_REASONS, slimPicks, streams } from './now.js?v=2.10.0';
+import { ankiAutoLogs } from './anki.js?v=2.10.0';
+import { GRIND, grindInfo, grindOn, nextPicks } from './grind.js?v=2.10.0';
 import {
   addDays, addMonths, dayOf, diffDays, eachDay, esc, fmtClock, fmtDate, fmtH, fmtMin, fmtMinShort, fmtNum, MONTHS, MONTHS_SHORT, pad, parseDuration,
   startOfWeek, timerLogId, todayStr, uid, weekday,
-} from './util.js?v=2.9.2';
+} from './util.js?v=2.10.0';
 
-const VERSION = '2.9.2';
+const VERSION = '2.10.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 // activity colours that read well on the dark background
 const PALETTE = ['#3ee6b5', '#7aa2ff', '#ffd27a', '#ff9ec4', '#b9a6ff', '#7fd1c7', '#e9a23b', '#ff8a6b', '#8fd3ff', '#c5e478'];
@@ -119,6 +120,7 @@ function D() {
     ver: S.ver, today: t, logs, live, dm, chorus, goals, sealed,
     streak: St.streakInfo(dm, t), tot: St.totals(dm), qh: St.questHistory(quests(), dm, t),
     firstDay: [...dm.keys()].sort()[0] || t,
+    grind: grindOn(t) ? grindInfo(dm, t) : null, // only in the grind week
   };
   return cache;
 }
@@ -259,8 +261,9 @@ async function timerAction(kind) {
 
 /** Short notes for what a new log completed: the day's seal, the chorus duty, goals. */
 function milestones(before, after) {
-  if (!before.sealed && after.sealed) return ['Tag erfüllt ✓'];
   const notes = [];
+  if (after.grind?.complete && !before.grind?.complete) notes.push(`${fmtMin(after.grind.goal)} geschafft ✓`);
+  if (!before.sealed && after.sealed) return [...notes, 'Tag erfüllt ✓'];
   if (chorusCfg().on && before.chorus.state !== 'done' && after.chorus.state === 'done') {
     notes.push(before.chorus.state === 'penalty' ? 'Nachgeholt, deine Chorus-Serie läuft weiter' : 'Chorus erledigt');
   }
@@ -722,7 +725,7 @@ async function pcRefresh() {
   const done = await refreshPC();
   if (PC.picksAt !== seenAt) { // a new run: upload it for the other devices, and the "Jetzt" card may change
     sync.schedule(1500);
-    if (S.ui.view === 'home') render();
+    if (['home', 'grind'].includes(S.ui.view)) render();
   }
   if (done) toast(done.ok ? `${PC_ACTIONS[done.action] || 'Anki-Empfehlungen'}: fertig` : `${PC_ACTIONS[done.action] || done.action} ist fehlgeschlagen`);
   updateAnkiCard();
@@ -825,6 +828,7 @@ function viewHome() {
     </div>`;
   }
   return `<div class="grid">
+    ${grindTeaser(d)}
     ${headCard(d)}
     ${nowCard()}
     ${weekRecapCard(d)}
@@ -836,6 +840,56 @@ function viewHome() {
     ${heatCard(d)}
     ${recentCard}
   </div>`;
+}
+
+// ---- Grind week (grind.js): one page for ten hours of active immersion a day ----------------------
+
+/** Phone: the way to the grind page (wide screens have a tab), with today's progress. */
+function grindTeaser(d) {
+  const g = d.grind;
+  if (!g) return '';
+  return `<button class="card grind-teaser ${g.complete ? 'done' : ''}" data-view="grind">
+    <span class="grind-teaser-top"><b>Grind</b><span class="num">${fmtMin(g.done)} / ${fmtMin(g.goal)}</span>${icon('chevron', 16)}</span>
+    <span class="bar"><i style="width:${pct(g.done / g.goal)}%"></i></span></button>`;
+}
+
+function grindNext() {
+  const picks = nextPicks(nowPicks(), { started: settings().nowStarted });
+  const row = (p) => `<a class="grind-pick" href="${esc(p.url)}" target="_blank" rel="noopener" data-action="now-start" data-id="${esc(p.id)}">
+    <span class="grind-play">${icon('play', 16)}</span>
+    <span class="grind-pick-what"><b>${esc(p.series || p.title)}</b>${p.series && p.series !== p.title ? `<small>${esc(p.title)}</small>` : ''}</span>
+    <span class="num muted small">${p.minutes ? fmtMin(p.minutes) : ''}</span></a>`;
+  return `<div class="card"><div class="card-head"><h2>${icon('play')} Als Nächstes</h2></div>
+    ${picks.length ? `<div class="grind-picks">${picks.map(row).join('')}</div>`
+      : '<p class="muted small" style="margin:0">Gerade keine Vorschläge. Sie kommen vom PC, sobald Tsuzuku dort offen ist.</p>'}</div>`;
+}
+
+function grindWeek(g) {
+  const max = Math.max(g.goal, ...g.days.map((x) => x.m));
+  return `<div class="card"><div class="card-head"><h2>${icon('calendar')} Diese Woche</h2><span class="sub">${fmtMin(g.total)} aktiv</span></div>
+    <div class="grind-days">${g.days.map((x) => `<button class="gday ${x.state} ${x.d === D().today ? 'now' : ''}" ${x.state === 'future' ? 'disabled' : `data-day="${x.d}"`}
+        title="${fmtDate(x.d, { weekday: true })} · ${x.state === 'future' ? 'kommt noch' : fmtMin(x.m)}">
+        <span class="gday-m num">${x.state === 'future' ? '' : x.state === 'done' ? '✓' : ''}</span>
+        <span class="gday-track"><i style="height:${pct(x.m / max)}%"></i></span>
+        <span class="gday-d">${WD[weekday(x.d)]}</span><span class="gday-t num">${x.m ? `${Math.floor(x.m / 60)}:${pad(Math.round(x.m) % 60)}` : '–'}</span></button>`).join('')}</div></div>`;
+}
+
+function viewGrind() {
+  const d = D(), g = d.grind;
+  const sub = g.complete ? `<span class="ok">${fmtMin(g.goal)} geschafft ✓</span>${g.over ? `${SEP}${fmtMin(g.over)} extra` : ''}`
+    : `von ${fmtMin(g.goal)} heute${SEP}noch <b class="num">${fmtMin(g.left)}</b>`;
+  return `<div class="grid"><div class="cols-side">
+    <section class="card grind ${g.complete ? 'done' : ''}">
+      <div class="card-head"><h2>${icon('bolt')} Grind</h2><span class="sub">${g.daysLeft === 1 ? 'letzter Tag' : `noch ${days(g.daysLeft)}, bis ${fmtDate(GRIND.to, { weekday: true, year: false })}`}</span></div>
+      <div class="grind-num num ${justLogged ? 'flash' : ''}">${fmtMin(g.done)}</div>
+      <div class="grind-sub">${sub}</div>
+      <div class="grind-blocks" role="img" aria-label="${fmtMin(g.done)} von ${fmtMin(g.goal)}">${g.blocks.map((b) => `<i style="--f:${Math.round(b * 100)}%"></i>`).join('')}</div>
+      <div class="row grind-acts"><button class="btn btn-primary" data-action="grind-log">${icon('plus', 16)} ${fmtMin(GRIND.block)}</button>
+        <button class="btn" data-action="grind-log-other">Andere Dauer</button>
+        <span class="muted small">1 Block = ${fmtMin(GRIND.block)} ${esc(GRIND.a)}</span></div>
+    </section>
+    <div class="col">${grindNext()}${grindWeek(g)}</div>
+  </div></div>`;
 }
 
 const PREV = { week: 'Vorwoche', month: 'Vormonat', year: 'Vorjahr' };
@@ -1504,7 +1558,7 @@ async function importBackup(file) {
 
 // ---- Rendering + navigation --------------------------------------------------------------
 
-const VIEWS = { home: viewHome, stats: viewStats, logs: viewLogs, settings: viewSettings };
+const VIEWS = { home: viewHome, grind: viewGrind, stats: viewStats, logs: viewLogs, settings: viewSettings };
 
 function render() {
   const active = document.activeElement;
@@ -1513,8 +1567,12 @@ function render() {
     return;
   }
   pendingRender = false;
+  const grind = grindOn(today());
+  if (S.ui.view === 'grind' && !grind) { S.ui.view = 'home'; history.replaceState(null, '', '#home'); } // the week is over
   const v = VIEWS[S.ui.view] ? S.ui.view : 'home';
+  $('#grindTab').hidden = !grind;
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+  if (v === 'grind') $('.bottomnav [data-view="home"]').classList.add('active'); // on a phone the page hangs under "Heute"
   const main = $('#main');
   drawnTier = tier();
   main.innerHTML = VIEWS[v]();
@@ -1637,6 +1695,8 @@ async function onAction(el) {
       // the link opens the pick itself (no preventDefault anywhere); remembered, so no device offers it again
       Object.assign(S.ui, { nowReason: '', nowSkip: [], nowShown: null });
       return setSettings({ nowStarted: [...(settings().nowStarted || []).filter((x) => x !== id), id].slice(-NOW_KEEP) }, 'Vorschlag geöffnet');
+    case 'grind-log': return addLog({ a: GRIND.a, m: GRIND.block, src: 'shortcut' });
+    case 'grind-log-other': return openLogModal(null, { a: GRIND.a, m: GRIND.block, src: 'shortcut', quick: true });
     case 'quest-new': return openQuestModal();
     case 'quest-edit': return openQuestModal(id);
     case 'timer': return timerAction(el.dataset.kind);
@@ -1857,7 +1917,7 @@ async function boot() {
     getMeta: () => S.meta,
     applyMeta: async (m) => { S.meta = m; await setKV('meta', m); S.ver++; render(); },
     localPicks: () => (PC.state === 'online' && PC.picks ? slimPicks(PC.picks, Date.now(), PC.radio) : null),
-    applyPicks: async (data) => { S.picks = data; await setKV('picks', data); if (S.ui.view === 'home') render(); },
+    applyPicks: async (data) => { S.picks = data; await setKV('picks', data); if (['home', 'grind'].includes(S.ui.view)) render(); },
     onStatus: () => renderSyncPill(),
     fromInbox: (name, data) => parseInbox(name, data, {
       dayEnd: settings().dayEnd || 0, actNames: (S.meta.activities || []).map((a) => a.name),
